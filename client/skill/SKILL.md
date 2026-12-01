@@ -1,0 +1,82 @@
+---
+name: share-build
+description: 把本机 Claude Code / Codex 会话共享到团队网页 Share Build（{{SERVER}}），让同事看到并能在网页上给会话发消息。用户提到 share-build、ccs、共享会话、同步会话到网页、让同事看到/接手这个会话、把当前或以前的会话分享出去时使用。
+---
+
+# Share Build：共享 AI 会话
+
+Share Build 把本机的 Claude Code / Codex 会话实时同步到团队网页 {{SERVER}} 。同事能看到会话内容，也能在网页上发消息，消息会送回本机正在运行的会话里执行。本机命令行工具叫 `ccs`。
+
+完整文档：{{SERVER}}/agent/guide.md
+
+## 先检查环境
+
+```bash
+ccs status
+```
+
+- 提示「未登录」或 `ccs: command not found`：请用户打开网页，点左上角「接入本机」→「复制给 AI 助手」，把内容粘给你，再按完整文档里「给 AI 助手的安装步骤」操作。
+- 提示「连接正常」：可以继续。
+
+## 场景一：新开一个共享会话
+
+共享会话需要用户自己在终端里用 `ccs` 启动（交互式终端，你不能替用户启动）。告诉用户：
+
+- Claude Code：在项目目录执行 `ccs claude`（代替 `claude`，其他参数照常）
+- Codex：执行 `ccs codex`（代替 `codex`）
+- `ccs claude` 启动时会多一个确认框（Loading development channels），选「I am using this for local development」回车即可
+- 会话发出第一条消息后，就会出现在网页左侧列表
+
+## 场景二：把当前这个会话共享出去
+
+1. 导入历史记录，并开启只读实时同步：
+   - 你是 Claude Code：`ccs import claude --current --follow`
+   - 你是 Codex：`ccs import codex --current --follow`（找不到时改用 `ccs import codex --last`，只导入当前目录最近的会话）
+2. 命令会输出网页链接和会话 ID，把链接发给用户。
+3. 说明：之后的对话会实时出现在网页上，但这是**只读同步**，同事暂时不能从网页给这个会话发消息（网页会显示「只读」）。原因是网页发消息依赖会话启动时加载的 channel，中途加不上。要双向对话，需要用户退出当前会话，在终端执行命令输出里的恢复命令：
+   - Claude Code：`ccs claude --resume <会话ID>`
+   - Codex：`ccs codex resume <会话ID>`
+4. 如果用户不想退出当前会话，也可以**新开一个终端 fork 一份**，fork 出来的会话带着全部历史，并且双向同步（之后两边各自独立，原会话里的新内容不会进 fork）：
+   - Claude Code：`ccs claude --resume <会话ID> --fork-session`
+   - Codex：`ccs codex fork <会话ID>`
+
+## 场景：共享 GPT app（ChatGPT 桌面版里的 Codex）的对话
+
+```bash
+ccs app           # 列出 app 里最近的 Codex 对话（带序号）
+ccs app 2         # 把第 2 个对话双向同步到网页（后台运行，命令立即返回）
+ccs app stop <ID> # 停止同步
+```
+
+同事在网页上发的消息会实时出现在 app 的这个对话里并执行。app 不是终端，网页上只能用 skill，不能用 /compact 等内置命令。app 退出或网页上删除会话后同步自动停止。
+
+## 场景：让这台机器能在网页上新建会话
+
+```bash
+ccs host install   # macOS 开机自启，这台机器会出现在网页「新建会话」的机器列表里
+ccs attach         # 列出网页上创建、在本机后台运行的会话；ccs attach <序号> 接管
+```
+
+提醒用户：同事在网页上选这台机器新建的会话，会以用户的身份和权限运行。
+
+## 场景三：把以前的会话共享出去
+
+```bash
+cd 那个会话所在的项目目录
+ccs ls            # 列出这个目录下最近的会话，显示 ID 和第一句话（加 --all 看所有目录）
+```
+
+帮用户根据第一句话和时间认出是哪个会话，然后：
+
+```bash
+ccs import claude <会话ID>     # Codex 会话用 ccs import codex <会话ID>
+```
+
+把输出的网页链接给用户；要接着干并保持同步，同样让用户执行 `ccs claude --resume <会话ID>` / `ccs codex resume <会话ID>`。
+
+## 需要告诉用户的注意事项
+
+- 只有用 `ccs` 启动或导入的会话才会出现在网页上，直接用 `claude` / `codex` 的会话不会同步。
+- 默认同事可以给共享会话发消息，这些消息在用户电脑上、以用户的权限执行。涉及敏感项目或生产环境时，提醒用户在网页会话顶部关掉「允许同事发消息」。
+- 会话离线时，网页上发的消息会排队，等用户在本机恢复会话后送达。
+- 出问题先看日志 `~/.ccs/ccs.log`。

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share Build 使用指南</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<style>
+:root { --bg: #ffffff; --text: #0d0d0d; --muted: #6b6b6b; --line: #e5e5e5; --code: #f4f4f4; --pre: #f9f9f9; --quote: #f6f6f6; --link: #2563eb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #212121; --text: #ececec; --muted: #a0a0a0; --line: #333333; --code: #2f2f2f; --pre: #1a1a1a; --quote: #2a2a2a; --link: #7aa7ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15.5px/1.75 ui-sans-serif, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+nav { max-width: 768px; margin: 0 auto; padding: 18px 24px 0; font-size: 14px; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover { color: var(--text); }
+article { max-width: 768px; margin: 0 auto; padding: 8px 24px 80px; }
+h1 { font-size: 30px; font-weight: 600; margin: 18px 0 14px; }
+h2 { font-size: 21px; font-weight: 600; margin: 40px 0 10px; padding-top: 8px; }
+a { color: var(--link); }
+code { font: .87em ui-monospace, "SF Mono", Menlo, monospace; background: var(--code); border-radius: 6px; padding: 1px 6px; }
+pre { background: var(--pre); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+pre code { background: none; padding: 0; font-size: 13px; }
+blockquote { margin: 16px 0; padding: 10px 16px; background: var(--quote); border-radius: 12px; color: var(--muted); }
+blockquote p { margin: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 12px 0; display: block; overflow-x: auto; }
+th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; white-space: nowrap; }
+th { font-weight: 600; }
+li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<nav><a href="/">← 返回 Share Build</a></nav>
+<article id="doc">加载中…</article>
+<script>
+fetch('/agent/guide.md').then((r) => r.text()).then((t) => { document.getElementById('doc').innerHTML = marked.parse(t) })
+</script>
+</body>
+</html>
