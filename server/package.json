@@ -1,1 +1,10 @@
-{ "name": "share-build-server", "private": true, "type": "module", "scripts": { "start": "node server.mjs" }, "dependencies": { "ws": "8.18.3" } }
+{
+  "name": "share-build-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test *.test.mjs ../client/*.test.mjs"
+  },
+  "dependencies": { "ws": "8.23.1" }
+}

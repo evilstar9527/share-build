@@ -1,11 +1,11 @@
 ---
 name: share-build
-description: 把本机 Claude Code / Codex 会话共享到团队网页 Share Build（{{SERVER}}），让同事看到并能在网页上给会话发消息。用户提到 share-build、ccs、共享会话、同步会话到网页、让同事看到/接手这个会话、把当前或以前的会话分享出去时使用。
+description: 把本机 Claude Code / Codex / Pi 会话共享到团队网页 Share Build（{{SERVER}}），让同事看到并能在网页上给在线会话发消息。用户提到 share-build、ccs、共享会话、同步会话到网页、让同事看到或接手当前或以前的会话时使用。
 ---
 
 # Share Build：共享 AI 会话
 
-Share Build 把本机的 Claude Code / Codex 会话实时同步到团队网页 {{SERVER}} 。同事能看到会话内容，也能在网页上发消息，消息会送回本机正在运行的会话里执行。本机命令行工具叫 `ccs`。
+Share Build 把本机的 Claude Code / Codex / Pi 会话实时同步到团队网页 {{SERVER}} 。同事能看到会话内容，也能在网页上发消息，消息会送回本机正在运行的会话里执行。本机命令行工具叫 `ccs`。
 
 完整文档：{{SERVER}}/agent/guide.md
 
@@ -17,6 +17,7 @@ ccs status
 
 - 提示「未登录」或 `ccs: command not found`：请用户打开网页，点左上角「接入本机」→「复制给 AI 助手」，把内容粘给你，再按完整文档里「给 AI 助手的安装步骤」操作。
 - 提示「连接正常」：可以继续。
+- ccs 已安装但不支持 `ccs pi`：执行 `ccs update`；如果旧版还没有更新命令，按完整文档重跑安装命令。
 
 ## 场景一：新开一个共享会话
 
@@ -24,10 +25,15 @@ ccs status
 
 - Claude Code：在项目目录执行 `ccs claude`（代替 `claude`，其他参数照常）
 - Codex：执行 `ccs codex`（代替 `codex`）
+- Pi：执行 `ccs pi`（代替 `pi`）；当前权限和信任设置不变
 - `ccs claude` 启动时会多一个确认框（Loading development channels），选「I am using this for local development」回车即可
 - 会话发出第一条消息后，就会出现在网页左侧列表
 
 ## 场景二：把当前这个会话共享出去
+
+**Pi**：如果此会话是用 `ccs pi` 启动且仍在共享，告诉用户去网页左侧找它。没有共享的 Pi 会话不能中途开启，也不支持 `ccs import pi`。请用户先退出，再在终端里执行 `ccs pi --session <会话ID或文件路径>`，或用 `ccs pi --resume` 选择同一个会话。这样只共享打开时的当前分支。
+
+**Claude Code / Codex**：
 
 1. 导入历史记录，并开启只读实时同步：
    - 你是 Claude Code：`ccs import claude --current --follow`
@@ -61,6 +67,8 @@ ccs attach         # 列出网页上创建、在本机后台运行的会话；cc
 
 ## 场景三：把以前的会话共享出去
 
+Pi 用 `ccs pi --resume` 选择旧会话（知道会话 ID 也可以用 `ccs pi --session <会话ID>`）；下面的 `ccs ls` 和 `ccs import` 只用于 Claude Code / Codex。
+
 ```bash
 cd 那个会话所在的项目目录
 ccs ls            # 列出这个目录下最近的会话，显示 ID 和第一句话（加 --all 看所有目录）
@@ -76,7 +84,7 @@ ccs import claude <会话ID>     # Codex 会话用 ccs import codex <会话ID>
 
 ## 需要告诉用户的注意事项
 
-- 只有用 `ccs` 启动或导入的会话才会出现在网页上，直接用 `claude` / `codex` 的会话不会同步。
+- 只有用 `ccs` 启动或导入的会话才会出现在网页上，直接用 `claude` / `codex` / `pi` 的会话不会同步。
 - 默认同事可以给共享会话发消息，这些消息在用户电脑上、以用户的权限执行。涉及敏感项目或生产环境时，提醒用户在网页会话顶部关掉「允许同事发消息」。
 - 会话离线时，网页上发的消息会排队，等用户在本机恢复会话后送达。
 - 出问题先看日志 `~/.ccs/ccs.log`。

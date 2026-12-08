@@ -9,6 +9,9 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { WebSocketServer } from 'ws'
+import { AttachmentError, createAttachments } from './attachments.mjs'
+import { installScript } from './installer.mjs'
+import { FILE_ID, MAX_FILE_BYTES, MAX_FILES, MAX_MESSAGE_BYTES, UUID } from '../client/attachment-format.mjs'
 
 const PORT = Number(process.env.PORT || 8790)
 const DATA = process.env.DATA_DIR || path.join(import.meta.dirname, 'data')
@@ -31,15 +34,13 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, session_id TEXT, author TEXT, text TEXT, created INTEGER, delivered INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ev_session ON events(session_id, seq);
-CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, owner TEXT, name TEXT, type TEXT, size INTEGER, created INTEGER);
 `)
 // 旧库补列：消息附件（JSON 数组 [{id,name,type}]）
 for (const t of ['events', 'inbox']) try { db.exec(`ALTER TABLE ${t} ADD COLUMN files TEXT`) } catch {}
 try { db.exec('ALTER TABLE sessions ADD COLUMN title_locked INTEGER DEFAULT 0') } catch {}
 for (const c of ['detail', 'output', 'ref']) try { db.exec(`ALTER TABLE events ADD COLUMN ${c} TEXT`) } catch {} // 工具调用详情 // 网页上手动改过名，不再被自动标题覆盖
-const FILES = path.join(DATA, 'files')
-fs.mkdirSync(FILES, { recursive: true })
-const MAX_FILE = 30 * 1024 * 1024
+try { db.exec('ALTER TABLE sessions ADD COLUMN attachment_version INTEGER NOT NULL DEFAULT 0') } catch {}
+const attachments = createAttachments(db, path.join(DATA, 'files'))
 const q = (sql) => db.prepare(sql)
 const now = () => Date.now()
 
@@ -53,31 +54,36 @@ const hostView = (h) => ({ id: h.info.id, name: h.info.name, owner: h.owner, too
 const pendingSpawns = new Map() // spawnId -> { user, at }
 const webs = new Set() // 网页连接
 const online = (id) => agents.has(id)
-const sessionView = (s) => s && { ...s, allow_others: !!s.allow_others, imported: !!s.imported, online: online(s.id), readonly: mirrors.has(s.id), busy: busy.has(s.id) && online(s.id), ...(online(s.id) && !mirrors.has(s.id) ? cmds.get(s.id) : {}) }
+const sessionView = (s) => s && { ...s, allow_others: !!s.allow_others, imported: !!s.imported, online: online(s.id), readonly: mirrors.has(s.id), busy: busy.has(s.id) && online(s.id),
+  supportsAttachments: s.tool !== 'pi' || s.attachment_version === 1,
+  ...(online(s.id) && !mirrors.has(s.id) ? cmds.get(s.id) : {}) }
 const broadcast = (msg) => { const m = JSON.stringify(msg); for (const w of webs) w.readyState === 1 && w.send(m) }
 const pushSession = (id) => broadcast({ t: 'session', session: sessionView(q('SELECT * FROM sessions WHERE id=?').get(id)) })
 
-function addEvents(sessionId, list) {
+function addEvents(sessionId, list, fromAgent = false) {
   const ins = q('INSERT OR IGNORE INTO events (session_id, uid, ts, role, kind, author, text, files, detail, output, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-  // 旧记录没有详情时补上（重新导入/重连时）
   const fill = q('UPDATE events SET detail=COALESCE(detail, ?), output=COALESCE(output, ?), ref=COALESCE(ref, ?) WHERE session_id=? AND uid=? AND detail IS NULL')
   const added = []
   for (const e of list) {
-    const r = ins.run(sessionId, String(e.uid), e.ts || now(), e.role, e.kind || '', e.author || '', String(e.text ?? ''), e.files ? JSON.stringify(e.files) : null, e.detail ?? null, e.output ?? null, e.ref ?? null)
-    if (!r.changes && e.detail != null) fill.run(e.detail, e.output ?? null, e.ref ?? null, sessionId, String(e.uid))
-    if (r.changes) added.push({ seq: Number(r.lastInsertRowid), session_id: sessionId, ...e })
+    if (!e || typeof e.uid !== 'string') continue
+    // Only a browser message that passed file ownership checks can add attachments.
+    const files = fromAgent ? [] : e.files || []
+    const r = ins.run(sessionId, e.uid, e.ts || now(), e.role, e.kind || '', e.author || '', String(e.text ?? ''), files.length ? JSON.stringify(files) : null, e.detail ?? null, e.output ?? null, e.ref ?? null)
+    if (r.changes) {
+      attachments.reference(sessionId, files)
+      added.push({ ...e, seq: Number(r.lastInsertRowid), session_id: sessionId, files: files.length ? files : undefined })
+    } else if (e.detail != null) fill.run(e.detail, e.output ?? null, e.ref ?? null, sessionId, e.uid)
   }
-  if (added.length) {
-    q('UPDATE sessions SET updated=? WHERE id=?').run(now(), sessionId)
-    broadcast({ t: 'events', sessionId, events: added })
-  }
+  if (added.length) q('UPDATE sessions SET updated=? WHERE id=?').run(now(), sessionId)
+  return added
 }
 
 function deliverInbox(id) {
   const ws = agents.get(id)
-  if (!ws || mirrors.has(id)) return
-  const items = q('SELECT id, author, text, files FROM inbox WHERE session_id=? AND delivered=0 ORDER BY created').all(id)
-    .map((it) => ({ ...it, files: it.files ? JSON.parse(it.files) : [] }))
+  if (!ws || ws.readyState !== 1 || mirrors.has(id)) return
+  const items = q('SELECT id, author, text, files FROM inbox WHERE session_id=? AND delivered=0 ORDER BY created, rowid').all(id)
+    .filter((it) => !it.files || ws.tool !== 'pi' || ws.attachmentVersion === 1)
+    .map((it) => ({ ...it, sessionId: id, files: it.files ? JSON.parse(it.files) : [] }))
   if (items.length) ws.send(JSON.stringify({ t: 'inbox', items }))
 }
 
@@ -113,78 +119,83 @@ const cookieOf = (req, name) => (req.headers.cookie || '').split(/;\s*/).find((c
 
 // ---------- HTTP ----------
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
-const readBody = (req) => new Promise((ok) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { try { ok(JSON.parse(b || '{}')) } catch { ok({}) } }) })
+async function readBody(req) {
+  const chunks = []; let size = 0
+  for await (const c of req.iterator({ destroyOnReturn: false })) {
+    size += c.length
+    if (size > 262_144) throw new AttachmentError(413, '消息请求太大')
+    chunks.push(c)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) || {} } catch { return {} }
+}
+const agentOwns = (s, token) => {
+  const ws = s && agents.get(s.id)
+  return token && ws?.readyState === 1 && ws.agentToken === token && ws.email === s.owner && !mirrors.has(s.id)
+}
+function requireAttachmentSender(s, user) {
+  if (!s) throw new AttachmentError(404, '会话不存在')
+  if ((s.owner !== user && !s.allow_others) || mirrors.has(s.id)) throw new AttachmentError(403, '当前会话不允许你发送附件')
+  if (s.tool === 'pi' && s.attachment_version !== 1) throw new AttachmentError(409, '请在本机更新 ccs 并重新打开 Pi 会话后再发送附件')
+}
+const sessionById = (id) => q('SELECT * FROM sessions WHERE id=?').get(id)
 
-const server = http.createServer(async (req, res) => {
+// 文档里的 {{SERVER}} 换成本服务的公开地址
+const clientDoc = (...file) => fs.readFileSync(path.join(ROOT, '..', 'client', ...file), 'utf8')
+  .replaceAll('{{SERVER}}', () => PUBLIC_URL)
+
+async function request(req, res) {
   const url = new URL(req.url, 'http://x')
   const p = url.pathname
 
   // agent 相关的公开文件（Access 放行 /agent）
   if (p === '/logo.svg' || p === '/favicon.ico') return res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' }), res.end(fs.readFileSync(path.join(ROOT, 'public', 'logo.svg')))
   // 使用文档：原文公开，方便用户粘给 AI 助手读取（AI 过不了 Access 登录）
-  // 文档里的 {{SERVER}} 换成本服务的公开地址
-  const doc = (...f) => fs.readFileSync(path.join(ROOT, '..', 'client', ...f), 'utf8').replaceAll('{{SERVER}}', PUBLIC_URL)
-  if (p === '/agent/guide.md') return res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }), res.end(doc('guide.md'))
-  if (p === '/agent/skill.md') return res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }), res.end(doc('skill', 'SKILL.md'))
-  const fm = p.match(/^\/(agent|api)\/files\/([\w-]+)$/)
-  if (fm && req.method === 'GET') {
-    const who = fm[1] === 'agent' ? q('SELECT email FROM tokens WHERE token=?').get(url.searchParams.get('token') || '')?.email : await userOf(req)
-    const f = who && q('SELECT * FROM files WHERE id=?').get(fm[2])
-    if (!f) return json(res, 404, { error: 'not found' })
-    // 非图片一律按附件下载，避免 html/svg 等在本站域名下被浏览器执行
-    const inline = /^image\/(png|jpe?g|gif|webp)$/.test(f.type)
-    res.writeHead(200, { 'content-type': inline ? f.type : 'application/octet-stream', 'cache-control': 'private, max-age=31536000, immutable',
-      'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'x-content-type-options': 'nosniff' })
-    return fs.createReadStream(path.join(FILES, f.id)).pipe(res)
+  if (p === '/agent/guide.md') return res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }), res.end(clientDoc('guide.md'))
+  if (p === '/agent/skill.md') return res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' }), res.end(clientDoc('skill', 'SKILL.md'))
+  const imageFile = p.match(/^\/(api)\/sessions\/([\w-]+)\/files\/([\w-]+)\/image$/)
+  const file = imageFile || p.match(/^\/(agent|api)\/sessions\/([\w-]+)\/files(?:\/([\w-]+))?$/)
+  const legacyFile = p.match(/^\/(agent|api)\/files\/([\w-]+)$/)
+  if (file || legacyFile) {
+    const agent = (file || legacyFile)[1] === 'agent'
+    const token = agent ? (/^Bearer (\S+)$/i.exec(req.headers.authorization || '')?.[1] || url.searchParams.get('token')) : null
+    const sid = file?.[2], id = file ? file[3] : legacyFile[2]
+    const user = agent ? null : await userOf(req)
+    if ((sid && !FILE_ID.test(sid)) || (id && !FILE_ID.test(id))) throw new AttachmentError(404, '附件不存在')
+    if (!agent && !id && req.method === 'POST') {
+      if (!user) throw new AttachmentError(401, '请先登录')
+      requireAttachmentSender(sessionById(sid), user)
+      return json(res, 200, await attachments.store(req, user, sid, () => requireAttachmentSender(sessionById(sid), user)))
+    }
+    if (id && (req.method === 'GET' || req.method === 'HEAD')) {
+      // Browser visibility matches the session. An agent can only pull a file for a session it drives.
+      const allowed = (agent || user) && attachments.referencedBy(id).some((s) => (!sid || s.id === sid) && (agent ? agentOwns(s, token) : true))
+      if (!allowed) throw new AttachmentError(404, '附件不存在')
+      return attachments.serve(req, res, attachments.get(id), !!imageFile)
+    }
+    throw new AttachmentError(405, '不支持的附件操作')
   }
-  if (p === '/agent/ccs.mjs') return res.writeHead(200, { 'content-type': 'text/javascript' }), res.end(fs.readFileSync(path.join(ROOT, '..', 'client', 'ccs.mjs')))
-  if (p === '/agent/pi-share.ts') return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }), res.end(fs.readFileSync(path.join(ROOT, '..', 'client', 'pi-share.ts')))
-  if (p === '/agent/install') {
-    res.writeHead(200, { 'content-type': 'text/plain' })
-    return res.end(`#!/bin/sh
-set -e
-if ! command -v node >/dev/null 2>&1; then echo "没找到 node：请先安装 Node.js 18 或更高版本（https://nodejs.org）" >&2; exit 1; fi
-if [ "$(node -p 'Number(process.versions.node.split(".")[0])')" -lt 18 ]; then echo "node 版本太低（$(node -v)），需要 18 或更高" >&2; exit 1; fi
-mkdir -p "$HOME/.ccs" "$HOME/.local/bin"
-curl -fsSL "${PUBLIC_URL}/agent/pi-share.ts" -o "$HOME/.ccs/pi-share.ts"
-curl -fsSL "${PUBLIC_URL}/agent/ccs.mjs" -o "$HOME/.ccs/ccs.mjs"
-printf '#!/bin/sh\\nexec node "$HOME/.ccs/ccs.mjs" "$@"\\n' > "$HOME/.local/bin/ccs"
-chmod +x "$HOME/.local/bin/ccs"
-echo "ccs 已安装到 ~/.local/bin/ccs（需要 Node 18+）"
-command -v tmux >/dev/null 2>&1 || echo "提示：没检测到 tmux。装上后（brew install tmux）才能从网页执行 /compact 等内置命令"
-# share-build skill：教 AI 助手怎么共享会话
-for d in "$HOME/.claude" "$HOME/.codex"; do
-  if [ -d "$d" ]; then
-    mkdir -p "$d/skills/share-build"
-    curl -fsSL "${PUBLIC_URL}/agent/skill.md" -o "$d/skills/share-build/SKILL.md"
-    echo "已安装 share-build skill 到 $d/skills/share-build"
-  fi
-done
-`)
-  }
+  if (p === '/agent/ccs.mjs') return res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }), res.end(fs.readFileSync(path.join(ROOT, '..', 'client', 'ccs.mjs')))
+  if (p === '/agent/pi-share.ts') return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }), res.end(fs.readFileSync(path.join(ROOT, '..', 'client', 'pi-share.ts')))
+  if (p === '/agent/attachment-format.mjs') return res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }), res.end(fs.readFileSync(path.join(ROOT, '..', 'client', 'attachment-format.mjs')))
+  if (p === '/agent/install') return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }), res.end(installScript(PUBLIC_URL))
 
   const user = await userOf(req)
   if (!user) return json(res, 401, { error: 'unauthenticated' })
 
   if (p === '/' || p === '/index.html') {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     return res.end(fs.readFileSync(path.join(ROOT, 'public', 'index.html')))
   }
   if (p === '/guide') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     return res.end(fs.readFileSync(path.join(ROOT, 'public', 'guide.html')))
   }
-  if (p === '/api/upload' && req.method === 'POST') {
-    const type = String(req.headers['content-type'] || 'application/octet-stream').split(';')[0] || 'application/octet-stream'
-    const chunks = []; let size = 0
-    for await (const c of req) { size += c.length; if (size > MAX_FILE) return json(res, 413, { error: '文件不能超过 30MB' }); chunks.push(c) }
-    const id = crypto.randomUUID()
-    fs.writeFileSync(path.join(FILES, id), Buffer.concat(chunks))
-    const name = decodeURIComponent(String(req.headers['x-filename'] || 'image')).slice(0, 120)
-    q('INSERT INTO files VALUES (?,?,?,?,?,?)').run(id, user, name, type, size, now())
-    return json(res, 200, { id, name, type })
-  }
-  if (p === '/api/me') return json(res, 200, { email: user, server: PUBLIC_URL })
+  // Older open tabs can still stage files here; a file is never readable until a message references it.
+  if (p === '/api/upload' && req.method === 'POST') return json(res, 200, await attachments.store(req, user))
+  if (p === '/api/me') return json(res, 200, {
+    email: user, server: PUBLIC_URL, accessLogout: Boolean(TEAM),
+    attachmentLimits: { maxFile: MAX_FILE_BYTES, maxFiles: MAX_FILES, maxTotal: MAX_MESSAGE_BYTES },
+  })
   if (p === '/api/token' && req.method === 'POST') {
     const token = 'ccs_' + crypto.randomBytes(24).toString('base64url')
     q('INSERT INTO tokens VALUES (?,?,?)').run(token, user, now())
@@ -214,32 +225,55 @@ done
     if (!s) return json(res, 404, { error: 'no session' })
     if (m[2] === '/pending') return json(res, 200, { ids: q('SELECT id FROM inbox WHERE session_id=? AND delivered=0').all(s.id).map((r) => r.id) })
     if (m[2] === '/events') {
-      const after = Number(url.searchParams.get('after') || 0)
-      // 网页消息带上送达状态：inbox 里还没 delivered 的就是排队中
+      const after = Number(url.searchParams.get('after')) || 0
       return json(res, 200, q(`SELECT e.*, (e.kind='web' AND EXISTS (SELECT 1 FROM inbox i WHERE 'web-'||i.id=e.uid AND i.delivered=0)) AS pending
         FROM events e WHERE e.session_id=? AND e.seq>? ORDER BY e.seq LIMIT 2000`).all(s.id, after))
     }
     if (m[2] === '/messages' && req.method === 'POST') {
       if (s.owner !== user && !s.allow_others) return json(res, 403, { error: '会话主人还没有允许同事发送消息' })
       const body = await readBody(req)
+      const liveSession = sessionById(s.id)
+      if (!liveSession) return json(res, 404, { error: '会话不存在' })
+      if (liveSession.owner !== user && !liveSession.allow_others) return json(res, 403, { error: '会话主人还没有允许同事发送消息' })
+      const id = typeof body.clientId === 'string' && UUID.test(body.clientId) ? body.clientId : crypto.randomUUID()
+      const existing = q('SELECT author, session_id, delivered FROM inbox WHERE id=?').get(id)
+      if (existing) {
+        if (existing.author !== user || existing.session_id !== s.id) return json(res, 409, { error: '消息标记冲突' })
+        return json(res, 200, { id, queued: !existing.delivered })
+      }
       const text = String(body.text || '')
-      if (s.tool === 'pi' && body.files?.length) return json(res, 400, { error: 'Pi 会话暂不支持网页附件' })
-      // 只接受自己上传的文件
-      const files = (body.files || []).map((fid) => q('SELECT id, name, type FROM files WHERE id=? AND owner=?').get(String(fid), user)).filter(Boolean).map((f) => ({ ...f }))
+      if (body.files?.length) requireAttachmentSender(liveSession, user)
+      const files = attachments.forMessage(body.files, user, s.id)
       if (!text.trim() && !files.length) return json(res, 400, { error: 'empty' })
-      const id = crypto.randomUUID()
       const fj = files.length ? JSON.stringify(files) : null
-      q('INSERT INTO inbox (id, session_id, author, text, created, files) VALUES (?,?,?,?,?,?)').run(id, s.id, user, text, now(), fj)
-      addEvents(s.id, [{ uid: 'web-' + id, ts: now(), role: 'user', kind: 'web', author: user, text, files: files.length ? files : undefined, pending: 1 }])
+      const ts = now()
+      let events
+      db.exec('BEGIN')
+      try {
+        q('INSERT INTO inbox (id, session_id, author, text, created, files) VALUES (?,?,?,?,?,?)').run(id, s.id, user, text, ts, fj)
+        events = addEvents(s.id, [{ uid: 'web-' + id, ts, role: 'user', kind: 'web', author: user, text, files, pending: 1 }])
+        db.exec('COMMIT')
+      } catch (e) { db.exec('ROLLBACK'); throw e }
+      if (events.length) broadcast({ t: 'events', sessionId: s.id, events })
       deliverInbox(s.id)
       return json(res, 200, { id, queued: !online(s.id) })
     }
     if (m[2] === '/control' && req.method === 'POST') {
       if (s.owner !== user && !s.allow_others) return json(res, 403, { error: '会话主人还没有允许同事操作' })
-      if (s.tool === 'pi') return json(res, 409, { error: '请在 Pi 终端里调整模型或思考等级' })
+      const { model, effort, ultracode } = (await readBody(req)) || {}
       const ws = agents.get(s.id)
-      if (!ws || mirrors.has(s.id)) return json(res, 409, { error: '会话不在线，切换不了' })
-      const { model, effort, ultracode } = await readBody(req)
+      if (ws?.readyState !== 1 || mirrors.has(s.id)) return json(res, 409, { error: '会话不在线，切换不了' })
+      if (s.tool === 'pi') {
+        const settings = cmds.get(s.id)
+        if (!settings?.models) return json(res, 409, { error: '请更新会话主人的 ccs 并重新打开 Pi 会话后再试' })
+        if (ultracode !== undefined) return json(res, 400, { error: 'Pi 不支持 ultracode' })
+        if (model === undefined && effort === undefined) return json(res, 400, { error: 'empty' })
+        const target = settings.models.find((m) => m?.id === (model === undefined ? settings.current?.model : model))
+        if (!target) return json(res, 400, { error: '该模型在这个 Pi 会话中不可用' })
+        if (effort !== undefined && (!Array.isArray(target.efforts) || !target.efforts.includes(effort))) return json(res, 400, { error: '所选模型不支持这个思考等级' })
+        ws.send(JSON.stringify({ t: 'control', model, effort, by: user }))
+        return json(res, 200, { ok: true })
+      }
       // 旧版 ccs 不认 ultracode（上报的 current 里没有这个字段）
       if (typeof ultracode === 'boolean' && typeof cmds.get(s.id)?.current?.ultracode !== 'boolean' && s.tool === 'claude') return json(res, 409, { error: '这个会话的本机 ccs 版本太旧，不支持 ultracode。请在那台电脑上重启这个会话（ccs claude --resume ' + s.id + '）' })
       if (!model && !effort && typeof ultracode !== 'boolean') return json(res, 400, { error: 'empty' })
@@ -258,14 +292,25 @@ done
       if (s.owner !== user) return json(res, 403, { error: '只有会话主人能删除' })
       // 在线的 agent 断开并不再重连（4003），本机会话继续运行，只是不再同步
       agents.get(s.id)?.close(4003, 'session deleted')
-      agents.delete(s.id); mirrors.delete(s.id)
+      agents.delete(s.id); mirrors.delete(s.id); cmds.delete(s.id)
       for (const t of ['events', 'inbox']) q(`DELETE FROM ${t} WHERE session_id=?`).run(s.id)
       q('DELETE FROM sessions WHERE id=?').run(s.id)
+      attachments.deleteSession(s.id)
       broadcast({ t: 'removed', id: s.id })
       return json(res, 200, { ok: true })
     }
   }
   json(res, 404, { error: 'not found' })
+}
+const server = http.createServer((req, res) => {
+  request(req, res).catch((e) => {
+    if (res.destroyed) return
+    if (res.headersSent) return res.destroy()
+    if (!req.complete) { res.shouldKeepAlive = false; req.resume() }
+    if (e instanceof AttachmentError) return json(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) })
+    console.error('HTTP request:', e.message)
+    json(res, 500, { error: '请求失败，请重试' })
+  })
 })
 
 // ---------- WebSocket ----------
@@ -293,9 +338,10 @@ server.on('upgrade', async (req, sock, head) => {
     return wss.handleUpgrade(req, sock, head, (ws) => onHost(ws, row.email))
   }
   if (url.pathname === '/agent/ws') {
-    const row = q('SELECT email FROM tokens WHERE token=?').get(url.searchParams.get('token') || '')
+    const token = url.searchParams.get('token') || ''
+    const row = q('SELECT email FROM tokens WHERE token=?').get(token)
     if (!row) return sock.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
-    return wss.handleUpgrade(req, sock, head, (ws) => onAgent(ws, row.email))
+    return wss.handleUpgrade(req, sock, head, (ws) => onAgent(ws, row.email, token))
   }
   if (url.pathname === '/ws' && (await userOf(req))) return wss.handleUpgrade(req, sock, head, (ws) => { webs.add(ws); keepAlive(ws); ws.on('close', () => webs.delete(ws)) })
   sock.end('HTTP/1.1 401 Unauthorized\r\n\r\n')
@@ -321,48 +367,62 @@ function onHost(ws, email) {
   ws.on('close', () => { if (id && hosts.get(id)?.ws === ws) { hosts.delete(id); broadcast({ t: 'hosts' }) } })
 }
 
-function onAgent(ws, email) {
+function onAgent(ws, email, token) {
+  ws.agentToken = token; ws.email = email
   let sid = null
   keepAlive(ws)
   ws.on('message', (raw) => {
     let m
     try { m = JSON.parse(raw) } catch { return }
+    if (!m || typeof m !== 'object') return
     if (m.t === 'hello') {
       const s = m.session
+      if (typeof s?.id !== 'string' || !FILE_ID.test(s.id) || !['pi', 'claude', 'codex'].includes(s.tool)) return ws.close(4003, 'invalid session')
       const old = q('SELECT owner FROM sessions WHERE id=?').get(s.id)
       if (old && old.owner !== email) return ws.close(4003, 'session belongs to someone else')
-      if (sid && sid !== s.id && agents.get(sid) === ws) { agents.delete(sid); pushSession(sid) } // /clear 后换了会话
+      if (sid && sid !== s.id && agents.get(sid) === ws) { agents.delete(sid); cmds.delete(sid); pushSession(sid) } // /clear 后换了会话
       sid = s.id
       // 新会话默认允许同事发消息，主人可以在网页上关掉
       q(`INSERT INTO sessions (id, owner, tool, title, cwd, host, imported, created, updated, allow_others) VALUES (?,?,?,?,?,?,?,?,?,1)
          ON CONFLICT(id) DO UPDATE SET title=CASE WHEN title_locked=1 THEN title ELSE COALESCE(excluded.title, title) END, cwd=excluded.cwd, host=excluded.host, updated=excluded.updated`)
         .run(s.id, email, s.tool, s.title || null, s.cwd || '', s.host || '', m.imported ? 1 : 0, now(), now())
-      if (Array.isArray(s.commands)) cmds.set(sid, { commands: s.commands.slice(0, 300), typeable: !!s.typeable,
-        models: Array.isArray(s.models) ? s.models.slice(0, 50) : undefined, efforts: Array.isArray(s.efforts) ? s.efforts : undefined, current: s.current || null, perm: s.perm || null })
       if (!m.imported) {
         const old = agents.get(sid)
         if (m.readonly && old && !mirrors.has(sid)) return ws.close(4000, 'live agent present') // 已有双向 agent，不用跟随
         if (old && old !== ws) old.close(4000, 'replaced')
         agents.set(sid, ws)
         m.readonly ? mirrors.add(sid) : mirrors.delete(sid)
+        ws.tool = s.tool
+        ws.attachmentVersion = !m.readonly && s.attachmentVersion === 1 ? 1 : 0
+        if (!m.readonly && s.tool === 'pi') q('UPDATE sessions SET attachment_version=? WHERE id=?').run(ws.attachmentVersion, sid)
+        if (!m.readonly && (Array.isArray(s.commands) || Array.isArray(s.models))) cmds.set(sid, {
+          commands: Array.isArray(s.commands) ? s.commands.slice(0, 300) : undefined, typeable: !!s.typeable,
+          models: Array.isArray(s.models) ? (s.tool === 'pi' ? s.models : s.models.slice(0, 50)) : undefined,
+          efforts: Array.isArray(s.efforts) ? s.efforts : undefined, current: s.current || null, perm: s.perm || null,
+        })
+        else cmds.delete(sid)
       }
       pushSession(sid)
       if (s.spawnId && pendingSpawns.has(s.spawnId)) { broadcast({ t: 'spawned', spawnId: s.spawnId, sessionId: sid }); pendingSpawns.delete(s.spawnId) }
       deliverInbox(sid)
     } else if (m.t === 'events' && sid && q('SELECT 1 FROM sessions WHERE id=?').get(sid)) { // 会话已删除则忽略
-      addEvents(sid, m.events || [])
+      if (Array.isArray(m.events)) {
+        const events = addEvents(sid, m.events, true)
+        if (events.length) broadcast({ t: 'events', sessionId: sid, events })
+      }
     } else if (m.t === 'title' && sid) {
       q('UPDATE sessions SET title=? WHERE id=? AND title_locked=0').run(m.title, sid); pushSession(sid)
     } else if (m.t === 'status' && sid) {
       m.busy ? busy.add(sid) : busy.delete(sid); pushSession(sid)
-    } else if (m.t === 'ack' && sid) {
-      for (const id of m.ids || []) q('UPDATE inbox SET delivered=? WHERE id=? AND session_id=?').run(now(), id, sid)
-      broadcast({ t: 'delivered', sessionId: sid, ids: m.ids })
+    } else if (m.t === 'ack' && sid && agents.get(sid) === ws && !mirrors.has(sid) && Array.isArray(m.ids)) {
+      const ack = q('UPDATE inbox SET delivered=? WHERE id=? AND session_id=? AND delivered=0')
+      const ids = m.ids.filter((id) => typeof id === 'string' && UUID.test(id) && ack.run(now(), id, sid).changes)
+      if (ids.length) broadcast({ t: 'delivered', sessionId: sid, ids })
     }
   })
   ws.on('close', () => {
-    if (sid && agents.get(sid) === ws) { agents.delete(sid); mirrors.delete(sid); busy.delete(sid); pushSession(sid) }
+    if (sid && agents.get(sid) === ws) { agents.delete(sid); mirrors.delete(sid); busy.delete(sid); cmds.delete(sid); pushSession(sid) }
   })
 }
 
-server.listen(PORT, '127.0.0.1', () => console.log(`share-build listening on 127.0.0.1:${PORT} (${PUBLIC_URL})`))
+server.listen(PORT, '127.0.0.1', () => console.log(`share-build listening on 127.0.0.1:${server.address().port} (${PUBLIC_URL})`))

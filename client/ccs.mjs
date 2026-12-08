@@ -11,6 +11,7 @@
 //   ccs host [install]                  本机常驻：网页上可选这台机器新建会话（install 设为开机自启）
 //   ccs attach [序号]                    接管网页上创建、在本机后台运行的会话
 //   ccs status                          检查登录和连接
+//   ccs update                          更新 ccs、Pi 扩展和已安装工具的 share-build skill
 //
 // 原理：Claude / Codex 用会话记录同步，用 channels / `codex queue` 收消息；Pi 通过官方扩展双向同步。
 import fs from 'node:fs'
@@ -21,6 +22,9 @@ import http from 'node:http'
 import https from 'node:https'
 import crypto from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { FILE_ID, MAX_FILE_BYTES, fileName } from './attachment-format.mjs'
 
 if (Number(process.versions.node.split('.')[0]) < 18) { console.error(`ccs 需要 Node 18 或更高版本（当前 ${process.version}）`); process.exit(1) }
 
@@ -199,27 +203,55 @@ class Link {
 }
 // LINK-END
 
-// 网页消息里的附件（图片/文件）：下载到 ~/.ccs/files/<id>/<原文件名>，把本地路径附在消息后面，交给 AI 自己去读
+// Attachments are materialized outside the project. Never expose a partial download to a tool.
 const FILES_DIR = path.join(HOME, '.ccs', 'files')
-async function materialize(it) {
-  const files = it.files || []
-  if (!files.length) return it.text
+const transferSignal = (signal, timeout) => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout)
+const fileRequestError = (status, action) => Object.assign(new Error(`附件${action}失败（${status}）`), { status })
+const attachedRoute = (sessionId) => {
+  if (!FILE_ID.test(sessionId)) throw new Error('Invalid attachment session')
+  return `/agent/sessions/${sessionId}/files`
+}
+
+export async function downloadAttachment(sessionId, file, signal) {
+  if (typeof file?.id !== 'string' || !FILE_ID.test(file.id)) throw new Error('Invalid attachment ID')
+  const expected = Number.isSafeInteger(file.size) ? file.size : null
+  if (expected !== null && (expected < 0 || expected > MAX_FILE_BYTES)) throw new Error('附件大小无效')
+  const parent = path.join(FILES_DIR, file.id)
+  const dest = path.join(parent, fileName(file.name))
+  const cached = await fs.promises.stat(dest).catch(() => null)
+  if (cached?.isFile() && cached.size <= MAX_FILE_BYTES && (expected == null || cached.size === expected)) return dest
   const c = cfg()
-  fs.mkdirSync(FILES_DIR, { recursive: true })
+  const url = sessionId ? `${c.server}${attachedRoute(sessionId)}/${file.id}`
+    : `${c.server}/agent/files/${file.id}?token=${encodeURIComponent(c.token)}` // Compatibility with older servers.
+  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + c.token }, redirect: 'error', signal: transferSignal(signal, 300_000) })
+  if (!r.ok || !r.body) { await r.body?.cancel(); throw fileRequestError(r.status, '下载') }
+  await fs.promises.mkdir(parent, { recursive: true, mode: 0o700 })
+  const part = path.join(parent, `.${crypto.randomUUID()}.part`)
+  let size = 0
+  try {
+    await pipeline(Readable.fromWeb(r.body), async function* (chunks) {
+      for await (const chunk of chunks) {
+        size += chunk.length
+        if (size > (expected ?? MAX_FILE_BYTES)) throw new Error('附件下载超出大小限制')
+        yield chunk
+      }
+    }, fs.createWriteStream(part, { flags: 'wx', mode: 0o600 }))
+    if (expected !== null && size !== expected) throw new Error('附件下载不完整')
+    await fs.promises.rename(part, dest)
+    return dest
+  } finally { await fs.promises.rm(part, { force: true }) }
+}
+
+export function fileMessage(text, paths) {
+  if (!paths.length) return text
+  const head = text?.trim() ? text.trim() + '\n\n' : ''
+  return head + `附带 ${paths.length} 个文件（已保存在本机，请按需打开）：\n` + paths.map((p) => '- ' + p).join('\n')
+}
+
+async function materialize(it) {
   const paths = []
-  for (const f of files) {
-    const name = path.basename(String(f.name || 'file')).replace(/^\.+/, '') || 'file'
-    const dest = path.join(FILES_DIR, f.id, name)
-    if (!fs.existsSync(dest)) {
-      fs.mkdirSync(path.dirname(dest), { recursive: true })
-      const r = await fetch(`${c.server}/agent/files/${f.id}?token=${encodeURIComponent(c.token)}`)
-      if (!r.ok) throw new Error(`下载图片失败 ${r.status}`)
-      fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()))
-    }
-    paths.push(dest)
-  }
-  const head = it.text?.trim() ? it.text.trim() + '\n\n' : ''
-  return head + `附带 ${paths.length} 个文件（已保存在本机，请打开查看）：\n` + paths.map((p) => '- ' + p).join('\n')
+  for (const file of it.files || []) paths.push(await downloadAttachment(it.sessionId, file))
+  return fileMessage(it.text, paths)
 }
 
 // 逐行追读一个不断增长的 jsonl 文件
@@ -1312,6 +1344,21 @@ function cmdLogin(args) {
   console.log(`已登录 ${server}`)
 }
 
+async function cmdUpdate(args) {
+  const usage = '用法：ccs update'
+  if (args[0] === '-h' || args[0] === '--help') return console.log(usage)
+  if (args.length) throw new Error(usage)
+  const server = (cfg().server || DEFAULT_SERVER).replace(/\/+$/, '')
+  if (!server) throw new Error('不知道服务器地址：先 ccs login <token> --server URL，或设置环境变量 CCS_SERVER')
+  console.log(`正在从 ${server} 更新 ccs…`)
+  const res = await fetch(`${server}/agent/install`, { redirect: 'error', signal: AbortSignal.timeout(30_000) })
+  if (!res.ok) throw new Error(`无法下载 ccs 安装脚本（HTTP ${res.status}）`)
+  const script = await res.text()
+  if (!script.startsWith('#!/bin/sh\n')) throw new Error('服务端未返回有效的 ccs 安装脚本')
+  execFileSync('/bin/sh', [], { input: script, stdio: ['pipe', 'inherit', 'inherit'] })
+  console.log('ccs 更新完成，无需重新登录。')
+}
+
 async function cmdStatus() {
   const c = cfg()
   console.log(`ccs ${VERSION}`)
@@ -1335,7 +1382,7 @@ function isMain() {
 
 if (isMain()) {
   const [cmd, ...rest] = process.argv.slice(2)
-  const cmds = { claude: cmdClaude, codex: cmdCodex, pi: cmdPi, 'mcp-claude': cmdMcpClaude, ls: cmdLs, import: cmdImport, app: cmdApp, 'app-live': cmdAppLive, follow: cmdFollow, login: cmdLogin, status: cmdStatus, host: cmdHost, attach: cmdAttach }
+  const cmds = { claude: cmdClaude, codex: cmdCodex, pi: cmdPi, 'mcp-claude': cmdMcpClaude, ls: cmdLs, import: cmdImport, app: cmdApp, 'app-live': cmdAppLive, follow: cmdFollow, login: cmdLogin, status: cmdStatus, update: cmdUpdate, host: cmdHost, attach: cmdAttach }
   if (Object.hasOwn(cmds, cmd)) Promise.resolve(cmds[cmd](rest)).catch((e) => { console.error(e.message); log('fatal', e.stack); process.exit(1) })
   else {
     const lines = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1)

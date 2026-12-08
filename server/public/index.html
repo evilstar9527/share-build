@@ -46,10 +46,11 @@ aside { width: 260px; flex: none; background: var(--side); display: flex; flex-d
 .chips button:hover { background: var(--side-hover); }
 .filters { padding: 8px 10px 4px; display: flex; flex-direction: column; gap: 8px; }
 .seg2 { display: flex; background: var(--side-hover); border-radius: 10px; padding: 3px; }
-.seg2 button { flex: 1; padding: 5px 0; border-radius: 8px; font-size: 12.5px; color: var(--soft); display: flex; align-items: center; justify-content: center; gap: 5px; }
-.seg2 button svg { width: 13px; height: 13px; }
-.seg2 button[data-tool="claude"] svg { color: #d97757; }
-.seg2 button.on { background: var(--bg); color: var(--text); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.seg2 button { flex: 1; padding: 5px 0; border-radius: 8px; font-size: 12.5px; color: var(--soft); display: flex; align-items: center; justify-content: center; }
+.seg2 button svg { width: 16px; height: 16px; }
+.seg2 button[data-tool="claude"] svg { color: #c26444; }
+.seg2 button[aria-pressed="true"] { background: var(--bg); color: var(--text); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.seg2 button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .frow { display: flex; gap: 6px; }
 .usel { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; color: var(--muted); cursor: pointer; }
 .usel:hover, .onl:hover { background: var(--side-hover); }
@@ -93,7 +94,13 @@ aside { width: 260px; flex: none; background: var(--side); display: flex; flex-d
 .item .o { font-size: 11.5px; color: var(--muted); flex: none; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--off); flex: none; }
 .dot.on { background: var(--ok); }
-.me { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.me { border-top: 1px solid var(--line); padding: 4px 8px; }
+.account-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px; border-radius: 8px; text-align: left; font-size: 13.5px; }
+.account-trigger:enabled:hover { background: var(--side-hover); }
+.account-trigger:disabled { cursor: default; }
+#me { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-chevron { flex: none; margin-inline-start: auto; color: var(--soft); }
+.account-trigger:disabled .account-chevron { display: none; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; background: #6e56cf; flex: none; }
 
 /* 主区域 */
@@ -115,7 +122,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 
 .ev { margin: 22px 0; }
 .ev.user { display: flex; flex-direction: column; align-items: flex-end; }
-.ev.user .body { background: var(--bubble); border-radius: 22px; padding: 9px 18px; max-width: 75%; white-space: pre-wrap; word-break: break-word; }
+.ev.user .body { background: var(--bubble); border-radius: 22px; padding: 9px 18px; max-width: 75%; min-width: 0; }
+.ev.user .message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev.user.web .body { background: var(--web); }
 .ev .who { font-size: 12px; color: var(--muted); margin: 0 6px 4px; }
 .ev.assistant { display: flex; gap: 14px; }
@@ -276,7 +284,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 #conn { position: absolute; top: 58px; left: 50%; transform: translate(-50%, -8px); z-index: 30; display: flex; align-items: center; gap: 8px; background: var(--bg); color: var(--soft); border-radius: 999px; box-shadow: var(--shadow); padding: 5px 14px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
 #conn.show { opacity: 1; transform: translate(-50%, 0); }
 #conn::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; animation: blink 1s infinite; }
-.pending { font-size: 12px; color: var(--muted); margin: 4px 8px 0; }
+.pending, .receipt { font-size: 12px; color: var(--soft); margin: 4px 8px 0; }
 
 /* 输入框 */
 .composer-wrap { padding: 0 24px 18px; }
@@ -296,10 +304,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 .slash .it .k { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; flex: none; }
 .slash .it.off { opacity: .45; }
 .slash .tip { font-size: 12px; color: var(--muted); padding: 6px 12px 4px; }
-.mchip { position: relative; flex: none; height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px; font-size: 14px; color: var(--text); white-space: nowrap; }
-.mchip:hover, .mchip.on { background: var(--bubble); }
+.mchip { position: relative; flex: 0 1 auto; min-width: 0; height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px; font-size: 14px; color: var(--text); white-space: nowrap; }
+.mchip:not(:disabled):hover, .mchip.on { background: var(--bubble); }
+.mchip:disabled { cursor: default; }
 .mchip svg { width: 15px; height: 15px; flex: none; }
-.mchip .ef { color: var(--muted); }
+.mchip .mn { overflow: hidden; text-overflow: ellipsis; }
+.mchip .ef { flex: none; color: var(--muted); }
 .mchip .ub { color: #2563eb; display: flex; filter: drop-shadow(0 0 3px rgba(37,99,235,.55)); animation: boltPulse 1.6s ease-in-out infinite; }
 .mchip:not(.ultra) .ub, .mchip .ef:empty { display: none; }
 /* 正在同步到终端：chip 右上角一个小圆点，向外扩散 */
@@ -307,6 +317,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 .mchip.sync .sy { opacity: 1; transform: none; animation: syncPing 1.2s ease-out infinite; }
 @keyframes syncPing { from { box-shadow: 0 0 0 0 rgba(37,99,235,.5); } to { box-shadow: 0 0 0 5px rgba(37,99,235,0); } }
 .mpop { position: absolute; left: 8px; bottom: calc(100% + 8px); width: 256px; max-width: calc(100% - 16px); box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 12px 14px 14px; z-index: 11; }
+.mpop.pi { width: 296px; }
+.mpop .pi-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 12px; font-size: 13px; color: var(--soft); }
+.mpop .pi-fields select { width: 100%; height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; text-overflow: ellipsis; }
+.mpop .pi-fields select:disabled { color: var(--soft); background: var(--bubble); }
+.mpop.pi .tip:not(.sync) { color: var(--soft); }
 .mpop .top { display: flex; align-items: center; gap: 4px; }
 .mpop .bolt { color: var(--muted); width: 26px; height: 26px; flex: none; padding: 0; border-radius: 50%; display: grid; place-items: center; transition: color .2s, background .2s, filter .2s; }
 .mpop button.bolt:hover { color: var(--text); background: var(--side-hover); }
@@ -361,16 +376,31 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 .attach { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); flex: none; }
 .attach:hover { background: var(--bubble); }
 .attach:disabled { opacity: .3; cursor: default; }
-.thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 6px 0; }
-.thumbs:empty { display: none; }
-.thumb { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
-.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.thumb button { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; font-size: 13px; line-height: 20px; }
-.imgs { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; margin-bottom: 6px; max-width: 75%; }
-.thumb.doc { width: auto; max-width: 180px; padding: 0 30px 0 12px; display: flex; align-items: center; font-size: 12.5px; background: var(--bubble); }
-.thumb.doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.imgs .file { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 14px; background: var(--bubble); border: 1px solid var(--line); color: inherit; text-decoration: none; font-size: 14px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.imgs img { max-width: 220px; max-height: 220px; border-radius: 14px; display: block; border: 1px solid var(--line); }
+.draft-files { display: flex; gap: 6px; flex-wrap: wrap; padding: 2px 6px 0; }
+.draft-files:empty { display: none; }
+.draft-file { position: relative; min-width: 0; max-width: min(210px, 100%); height: 34px; padding: 0 34px 0 10px; display: flex; align-items: center; border-radius: 12px; border: 1px solid var(--line); background: var(--bubble); font-size: 12.5px; }
+.draft-file span, .file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-file button { position: absolute; top: 4px; right: 4px; width: 25px; height: 25px; border-radius: 50%; background: rgba(0,0,0,.74); color: #fff; display: grid; place-items: center; }
+.draft-file button:disabled { opacity: .45; cursor: default; }
+.draft-file button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.upload-status { padding: 2px 8px; color: var(--soft); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.upload-status:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.upload-status.error { color: var(--text); }
+.upload-status progress { width: 84px; height: 6px; accent-color: var(--ok); }
+.upload-status output { font-variant-numeric: tabular-nums; }
+.message-images { --columns: 1; --tile-ratio: 16 / 9; --tile-height: 168px; width: 300px; max-width: 100%; min-width: 0; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 5px; }
+.message-images[data-count="2"] { --columns: 2; --tile-ratio: 4 / 3; --tile-height: 108px; }
+.message-images[data-count="3"] { --columns: 3; --tile-ratio: 4 / 3; --tile-height: 76px; }
+.message-image { position: relative; display: grid; place-items: center; min-width: 0; aspect-ratio: var(--tile-ratio); max-height: var(--tile-height); border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--text) 7%, transparent); color: inherit; }
+.message-image img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; }
+.message-image img[hidden] { display: none; }
+.message-image .image-fallback { max-width: 100%; padding: 0 8px; font-size: 12px; }
+.message-files { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.message-text + .message-files, .message-text + .message-images, .message-images + .message-files { margin-top: 5px; }
+.message-files .file { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 26px; color: inherit; text-decoration: none; font-size: 13px; }
+.message-files .file svg { flex: none; color: var(--soft); }
+.message-files .file:hover .file-name { text-decoration: underline; text-underline-offset: 3px; }
+.message-image:focus-visible, .message-files a:focus-visible, .attach:focus-visible { outline: 2px solid var(--ok); outline-offset: 3px; }
 .composer textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; line-height: 1.5; max-height: 220px; padding: 6px 4px; height: 36px; }
 .composer textarea::placeholder { color: var(--muted); }
 .send { width: 36px; height: 36px; border-radius: 50%; background: var(--btn); color: var(--btn-text); display: grid; place-items: center; flex: none; }
@@ -389,6 +419,10 @@ dialog h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
 dialog p { margin: 16px 0 6px; color: var(--soft); font-size: 14px; }
 dialog pre { background: var(--pre); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; font-size: 12.5px; margin: 0; }
 .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+#accountSheet { position: fixed; inset: auto auto 60px 8px; margin: 0; width: 244px; max-width: calc(100% - 16px); padding: 6px; border: 0; border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
+#accountSheet a { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 14px; }
+#accountSheet a:hover { background: var(--side-hover); }
+.account-trigger:focus-visible, #accountSheet a:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 dialog a { color: inherit; }
 .ai-box { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--side); }
 .ai-head { font-size: 13.5px; color: var(--soft); margin-bottom: 10px; }
@@ -405,6 +439,7 @@ dialog a { color: inherit; }
   #top .meta { display: none; }
   #events, .offline { padding-left: 16px; padding-right: 16px; }
   .composer-wrap { padding: 0 12px 12px; }
+  #accountSheet { inset: auto 0 0; width: 100%; max-width: none; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); border-radius: 12px 12px 0 0; }
 }
 </style>
 </head>
@@ -424,7 +459,12 @@ dialog a { color: inherit; }
     使用文档
   </a>
   <div class="filters">
-    <div class="seg2" id="toolChips"><button data-tool="" class="on">全部</button><button data-tool="claude"></button><button data-tool="codex"></button><button data-tool="pi"></button></div>
+    <div class="seg2" id="toolChips" role="group" aria-label="按工具筛选">
+      <button data-tool="" aria-pressed="true">全部</button>
+      <button data-tool="claude" aria-pressed="false"></button>
+      <button data-tool="codex" aria-pressed="false"></button>
+      <button data-tool="pi" aria-pressed="false"></button>
+    </div>
     <div class="frow">
       <label class="usel"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><select id="userFilter"><option value="">所有人</option></select><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></label>
       <button class="onl" id="onlineBtn"><span class="d"></span>在线</button>
@@ -432,7 +472,16 @@ dialog a { color: inherit; }
   </div>
   <div class="group">会话</div>
   <div id="items"></div>
-  <div class="me"><span class="avatar" id="meAvatar"></span><span id="me"></span></div>
+  <div class="me">
+    <button type="button" class="account-trigger" id="accountBtn" popovertarget="accountSheet" disabled>
+      <span class="avatar" id="meAvatar" aria-hidden="true"></span>
+      <span id="me"></span>
+      <svg class="account-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+    </button>
+    <div id="accountSheet" popover>
+      <a href="/cdn-cgi/access/logout">退出登录</a>
+    </div>
+  </div>
 </aside>
 
 <main>
@@ -458,10 +507,11 @@ dialog a { color: inherit; }
   </div>
   <div class="composer-wrap" id="composerWrap" style="display:none">
     <div class="composer" id="composer">
-      <div class="thumbs" id="thumbs"></div>
+      <div class="draft-files" id="draftFiles"></div>
+      <div class="upload-status" id="attachmentStatus" hidden><span id="attachmentStatusText" role="status"></span><progress id="attachmentProgress" aria-label="附件上传进度" hidden></progress><output id="attachmentPercent" aria-hidden="true" hidden></output></div>
       <textarea id="input" rows="1"></textarea>
       <div class="toolbar">
-        <button class="attach" id="attach" aria-label="添加文件" title="添加图片或文件（也可以直接粘贴或拖进来）">
+        <button class="attach" id="attach" aria-label="添加文件" title="添加文件（也可拖入）">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
         <input type="file" id="fileInput" multiple hidden>
@@ -568,7 +618,7 @@ const toolName = (t) => (t === 'claude' ? 'Claude' : t === 'codex' ? 'Codex' : t
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json' } })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j.error || r.status)
+  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { code: j.code, status: r.status })
   return j
 }
 
@@ -608,28 +658,69 @@ function renderTop() {
   $('#hint').textContent = !canSend ? '' : s.online ? `消息会在 ${short(s.owner)} 的电脑上执行 · Enter 发送，Shift+Enter 换行`
     : `会话离线：消息会排队，等 ${short(s.owner)} 在本机恢复会话后送达`
   if (s.readonly) $('#hint').textContent = `只读同步：内容实时更新，但这个会话没用 ccs 启动，收不到网页消息。要双向对话，请 ${short(s.owner)} 退出后执行 ${resume}`
+  if (canSend && s.tool === 'pi' && !s.supportsAttachments) $('#hint').textContent += ' · 附件需在本机更新 ccs 并重开 Pi 会话'
   renderModelChip()
   $('#hint').classList.toggle('warn', (canSend && !s.online) || !!s.readonly)
   updateSend()
+  updateAttachmentStatus()
   if (s.tool === 'pi') renderSlash()
 }
 
+function readableSize(bytes) {
+  return bytes < 1e3 ? bytes + ' B' : bytes < 1e6 ? +(bytes / 1e3).toFixed(1) + ' KB' : +(bytes / 1e6).toFixed(1) + ' MB'
+}
+const fileIcon = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8m-8 4h6"/></svg>'
+const fileHref = (f) => '/api/sessions/' + encodeURIComponent(current) + '/files/' + encodeURIComponent(f.id)
+const isMessageImage = (f) => /^image\/(?:png|jpe?g|gif|webp)$/i.test(f.type || '')
+function fileHTML(f) {
+  const name = esc(f.name || '附件'), href = fileHref(f)
+  const label = fileIcon + '<span class="file-name">' + name + '</span>'
+  return `<a class="file" href="${href}" download title="下载：${name}">${label}</a>`
+}
+function imageHTML(f) {
+  const name = esc(f.name || '图片'), href = fileHref(f)
+  return `<a class="message-image" href="${href}" download aria-label="下载：${name}" title="下载：${name}"><img src="${href}/image" alt="" loading="lazy" decoding="async"><span class="image-fallback file-name" hidden>${name}</span></a>`
+}
+$('#events').addEventListener('error', ({ target }) => {
+  if (!target.matches?.('.message-image img')) return
+  target.hidden = true
+  target.nextElementSibling.hidden = false
+}, true)
+function eventFiles(value) {
+  try { const files = typeof value === 'string' ? JSON.parse(value) : value; return Array.isArray(files) ? files.filter((f) => typeof f?.id === 'string') : [] }
+  catch { return [] }
+}
+function deliveryLabel(id, s, pending, hasFiles) {
+  if (pending && !delivered.has(id)) {
+    const text = !s?.online ? '已排队 · 会话离线，恢复后自动送达' : s.busy ? '已排队 · 等待本机处理完当前任务' : '已排队 · 等待本机接收'
+    return `<div class="pending"${hasFiles ? ' data-file-receipt' : ''}>${text}</div>`
+  }
+  return hasFiles ? '<div class="receipt" data-file-receipt>已送达</div>' : ''
+}
+function markDelivered(id) {
+  delivered.add(id)
+  const el = document.querySelector('[data-uid="web-' + CSS.escape(id) + '"] .pending')
+  if (el?.hasAttribute('data-file-receipt')) { el.className = 'receipt'; el.textContent = '已送达' }
+  else el?.remove()
+}
 function eventHTML(e) {
   const s = sessions.get(current)
   const uid = esc(e.uid)
-  if (e.role === 'note') return `<div class="ev note" data-uid="${esc(e.uid)}"><span class="bot ${s?.tool || ''}">${logo(s?.tool) || 'AI'}</span><div class="nb"><div class="nl">命令结果</div><div class="body">${md(e.text)}</div></div></div>`
+  if (e.role === 'note') return `<div class="ev note" data-uid="${uid}"><span class="bot ${s?.tool || ''}">${logo(s?.tool) || 'AI'}</span><div class="nb"><div class="nl">${e.kind === 'attachment' ? '附件提示' : '命令结果'}</div><div class="body">${md(e.text)}</div></div></div>`
   if (e.role === 'tool_result') return '' // 单独不显示，挂到对应工具调用上（见 attachResults）
   if (e.role === 'tool') return toolHTML(e)
   if (e.role === 'assistant') return `<div class="ev assistant" data-uid="${uid}"><span class="bot ${s?.tool || ''}">${logo(s?.tool) || 'AI'}</span><div class="body">${md(e.text)}</div></div>`
   const web = e.kind === 'web'
   const who = web ? `${short(e.author)} · 网页` : `${short(s?.owner)} · ${(s?.host || '').includes('GPT app') ? 'GPT app' : '终端'}`
-  const files = typeof e.files === 'string' ? JSON.parse(e.files) : e.files || []
-  const isImg = (f) => /^image\/(png|jpe?g|gif|webp)$/.test(f.type || '')
-  const imgs = files.length ? `<div class="imgs">${files.map((f) => isImg(f)
-    ? `<a href="/api/files/${esc(f.id)}" target="_blank"><img src="/api/files/${esc(f.id)}" alt="${esc(f.name || '')}" loading="lazy"></a>`
-    : `<a class="file" href="/api/files/${esc(f.id)}">📄 ${esc(f.name || '文件')}</a>`).join('')}</div>` : ''
-  const pend = web && e.pending && !delivered.has(e.uid.slice(4)) ? `<div class="pending">${s?.online ? '送达中…' : '未送达 · 会话离线，恢复后自动送达'}</div>` : ''
-  return `<div class="ev user ${web ? 'web' : ''}" data-uid="${uid}"><div class="who">${esc(who)}</div>${imgs}${e.text ? `<div class="body">${esc(e.text)}</div>` : ''}${pend}</div>`
+  const files = eventFiles(e.files), pictures = files.filter(isMessageImage), docs = files.filter((f) => !isMessageImage(f))
+  const shown = pictures.slice(0, 3)
+  const images = shown.length ? '<div class="message-images" data-count="' + shown.length + '" role="group" aria-label="图片附件，显示 ' + shown.length + ' 张，共 ' + pictures.length + ' 张">' + shown.map(imageHTML).join('') + '</div>' : ''
+  const list = docs.length ? '<div class="message-files">' + docs.map(fileHTML).join('') + '</div>' : ''
+  const state = web ? deliveryLabel(e.uid.slice(4), s, e.pending, files.length > 0) : ''
+  const text = e.text ? '<div class="message-text">' + esc(e.text) + '</div>' : ''
+  const content = text + images + list
+  const body = content ? '<div class="body">' + content + '</div>' : ''
+  return `<div class="ev user ${web ? 'web' : ''}" data-uid="${uid}"><div class="who">${esc(who)}</div>${body}${state}</div>`
 }
 
 // ---------- 工具调用：仿 Claude 终端 ----------
@@ -873,12 +964,13 @@ setInterval(() => current && renderThinking(), 2000)
 
 const shownSeq = new Set() // 打开会话时拉历史和实时推送可能重复，按 seq 去重
 function appendEvents(list) {
-  list = list.filter((e) => !e.seq || (!shownSeq.has(e.seq) && shownSeq.add(e.seq)))
   const box = $('#scroll'), wrap = $('#events')
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120
   const touched = new Set()
   for (const e of list) {
     lastSeq = Math.max(lastSeq, e.seq || 0)
+    if (e.seq && shownSeq.has(e.seq)) continue
+    if (e.seq) shownSeq.add(e.seq)
     if (e.role === 'tool_result') { // 结果挂到对应工具调用上
       const el = e.ref && wrap.querySelector(`[data-ref="${CSS.escape(e.ref)}"]`)
       const t = e.ref && toolMap.get(e.ref)
@@ -915,15 +1007,15 @@ function appendEvents(list) {
 }
 
 async function open(id) {
+  if (current) draftFor(current).text = $('#input').value
   current = id; lastSeq = 0; toolMap.clear(); shownSeq.clear(); sentAt = 0; $('#thinking')?.remove()
-  if (sessions.get(id)?.tool === 'pi' && attachments.length) {
-    attachments.forEach((a) => a.url && URL.revokeObjectURL(a.url)); attachments = []
-    renderThumbs()
-  }
+  $('#input').value = draftFor(id).text
+  $('#slash')?.remove(); slashList = []
+  renderDraftFiles()
   if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id)
   document.body.classList.remove('nav')
   $('#events').innerHTML = ''
-  renderTop(); renderList()
+  renderTop(); renderList(); autosize()
   const evs = await api(`/api/sessions/${id}/events`)
   if (current !== id) return
   appendEvents(evs)
@@ -932,13 +1024,14 @@ async function open(id) {
 }
 
 // ---------- 模型 / 推理强度 ----------
-const EFFORT_ZH = { minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极限' }
+const EFFORT_ZH = { off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: '极限' }
 const BOLT = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>'
 let showModelList = false, sliderHeld = false // sliderHeld：正按着滑块，期间不重画弹层，松手后补上
 // Claude 上报的 current.model 是名字（Opus 5.5），切换时发的是 id（claude-opus-5-5），两种都认
-const findModel = (s, v) => (v == null ? undefined : s.models?.find((x) => x.id === v || x.label === v))
+const findModel = (s, v) => s.models?.find((x) => x.id === v) || (s.tool !== 'pi' && v != null ? s.models?.find((x) => x.label === v) : undefined)
 const modelKey = (s, v) => findModel(s, v)?.id ?? v
 const sessionEfforts = (s, d) => { const m = findModel(s, d.model); return m?.efforts?.length ? m.efforts : s.efforts || [] }
+const canChangeModel = (s) => !!(s?.online && !s.readonly && s.models?.length && (s.owner === me.email || s.allow_others))
 
 // 乐观更新：点了立刻按新值显示；本机上报一致后撤掉，本机报错或 15 秒没生效就恢复原样并提示
 const PENDING_MS = 15000, REVERTED = '切换没生效，已恢复'
@@ -956,7 +1049,8 @@ function reconcile(s) {
     // 连着点 开→关→开，本机做完第一条会短暂上报「空闲 + 开」，这时认了，后面两条的中间结果就会闪出来
     const o = outbox.get(s.id), local = o && (o.body || o.inflight > 0 || Date.now() - (o.lastDone || 0) < 1500)
     if (same && !c.syncing && !local) delete p[k]
-    else if ((le && le.at > f.since && le.at !== f.err && (!le.field || le.field === k)) || Date.now() > f.since + PENDING_MS) { delete p[k]; failed ||= !same }
+    else if ((le && le.at > f.since && le.at !== f.err && (!le.field || le.field === k)) ||
+      (Date.now() > f.since + PENDING_MS && !(s.tool === 'pi' && s.online && c.syncing))) { delete p[k]; failed ||= !same }
   }
   if (!Object.keys(p).length) pending.delete(s.id)
   return failed
@@ -971,27 +1065,74 @@ function settle(sid) { // 等待到期：对账并重画
 // 渲染都按 display(s)；内容没变就不碰 DOM（busy/idle 每次都会推会话更新），闪电脉冲、闪光动画不会重新开始
 function renderModelChip() {
   const s = sessions.get(current), chip = $('#mchip')
-  const ok = s && s.online && !s.readonly && Array.isArray(s.models) && s.models.length && (s.owner === me.email || s.allow_others)
-  chip.style.display = ok ? '' : 'none'
+  const ok = canChangeModel(s), pi = s?.tool === 'pi'
+  const visible = ok || (pi && s.online && s.current?.model)
+  chip.style.display = visible ? '' : 'none'
+  chip.disabled = !ok
   $('#perm').style.display = s && s.online && s.perm === 'full' ? '' : 'none'
-  if (!ok) return closeModelPop()
-  const d = display(s), label = findModel(s, d.model)?.label || d.model || '模型', ef = d.effort ? EFFORT_ZH[d.effort] || d.effort : ''
-  const ultra = s.tool === 'claude' && d.ultracode === true, sync = isSyncing(s), sig = JSON.stringify([label, ef, ultra, sync])
+  if (!visible) return closeModelPop()
+  const d = ok ? display(s) : s.current
+  const label = findModel(s, d.model)?.label || d.model || '模型'
+  const effort = pi && d.model !== s.current?.model ? undefined : d.effort
+  const ef = EFFORT_ZH[effort] || effort || ''
+  const ultra = s.tool === 'claude' && d.ultracode === true, sync = ok && isSyncing(s), sig = JSON.stringify([label, ef, ultra, sync, pi, ok])
   if (chip._sig !== sig) {
     chip._sig = sig
     if (!chip.firstChild) chip.innerHTML = `<span class="ub" title="ultracode 已开启">${BOLT}</span><span class="mn"></span><span class="ef"></span><span class="sy"></span>`
     chip.querySelector('.mn').textContent = label
     chip.querySelector('.ef').textContent = ef
+    chip.title = pi ? (ok ? `切换模型和思考等级 · ${label}` : label) : ''
     chip.classList.toggle('ultra', ultra)
     chip.classList.toggle('sync', sync)
   }
+  if (!ok) return closeModelPop()
   if ($('#mpop')) renderModelPop()
 }
+
+function renderPiModelPop(s, pop) {
+  const init = !pop.classList.contains('pi')
+  if (init) {
+    pop.classList.add('pi')
+    pop.innerHTML = `<div class="pi-fields"><label for="piModel">模型</label><select id="piModel"></select>
+      <label for="piLevel">思考等级</label><select id="piLevel"></select></div><div class="tip"></div>`
+    pop.querySelector('#piModel').onchange = (e) => setModel({ model: e.target.value }, true)
+    pop.querySelector('#piLevel').onchange = (e) => setModel({ effort: e.target.value }, true)
+  }
+  const d = display(s), model = pop.querySelector('#piModel'), level = pop.querySelector('#piLevel')
+  const sync = isSyncing(s), switching = d.model !== s.current?.model
+  const levels = switching ? [] : sessionEfforts(s, d)
+  const models = JSON.stringify(s.models.map((m) => [m.id, m.label, m.provider]))
+  if (pop._models !== models) {
+    pop._models = models
+    model.replaceChildren(new Option('选择模型', ''), ...s.models.map((m) => new Option(m.provider ? `${m.label || m.id} · ${m.provider}` : m.label || m.id, m.id)))
+    model.options[0].disabled = true
+  }
+  const choices = JSON.stringify([levels, switching])
+  if (pop._levels !== choices) {
+    pop._levels = choices
+    level.replaceChildren(new Option(switching ? '同步中…' : '不可用', ''), ...levels.map((l) => new Option(EFFORT_ZH[l] || l, l)))
+    level.options[0].disabled = true
+  }
+  model.value = d.model || ''
+  level.value = levels.includes(d.effort) ? d.effort : ''
+  level.disabled = levels.length < 2
+  const tip = pop.querySelector('.tip')
+  tip.textContent = sync ? (s.busy ? 'Pi 空闲后应用…' : '正在同步到终端…') : '只对这个会话生效'
+  tip.classList.toggle('sync', sync)
+  positionModelPop()
+  if (init) model.focus({ preventScroll: true })
+}
+
 function renderModelPop() {
-  const s = sessions.get(current)
-  if (!s) return closeModelPop()
+  const s = sessions.get(current), chip = $('#mchip')
+  if (!canChangeModel(s)) return closeModelPop()
   let pop = $('#mpop')
-  if (!pop) { $('#composer').insertAdjacentHTML('afterbegin', '<div class="mpop" id="mpop"></div>'); pop = $('#mpop'); $('#mchip').classList.add('on') }
+  if (pop && pop._sid !== s.id) return closeModelPop()
+  if (!pop) {
+    $('#composer').insertAdjacentHTML('afterbegin', '<div class="mpop" id="mpop"></div>')
+    pop = $('#mpop'); pop._sid = s.id; chip.classList.add('on'); chip.setAttribute('aria-expanded', 'true')
+  }
+  if (s.tool === 'pi') return renderPiModelPop(s, pop)
   if (sliderHeld) return
   const d = display(s), efforts = sessionEfforts(s, d), claude = s.tool === 'claude'
   // 结构（档位、模型列表）变了才重建，其余状态原地更新：knob 平滑滑动，动画不重来
@@ -1057,21 +1198,29 @@ function bindSlider(efforts) {
     }
   }
 }
-const closeModelPop = () => { $('#mpop')?.remove(); $('#mchip').classList.remove('on'); showModelList = false; sliderHeld = false }
+const closeModelPop = () => {
+  $('#mpop')?.remove()
+  const chip = $('#mchip'); chip.classList.remove('on'); chip.setAttribute('aria-expanded', 'false')
+  showModelList = false; sliderHeld = false
+}
 
 // 发送：先改显示；250ms 内的连续操作合并成一次请求（同一项以最后一次为准），请求按顺序一条条发
 const outbox = new Map() // sessionId -> { body, timer, chain }
 function setModel(body, keepOpen) {
-  const s = sessions.get(current); if (!s) return
+  const s = sessions.get(current); if (!canChangeModel(s)) return
   if (!keepOpen) closeModelPop()
   const p = pending.get(s.id) || {}, since = Date.now(), err = s.current?.lastError?.at
+  const o = outbox.get(s.id) || { chain: Promise.resolve() }
+  if (s.tool === 'pi' && body.model && body.model !== display(s).model) {
+    delete p.effort
+    if (o.body) delete o.body.effort
+  }
   for (const k in body) p[k] = { v: body[k], since, err }
   pending.set(s.id, p)
   setTimeout(() => settle(s.id), PENDING_MS + 100)
-  renderModelChip()
-  const o = outbox.get(s.id) || { chain: Promise.resolve() }
   outbox.set(s.id, o)
   o.body = { ...o.body, ...body }
+  renderModelChip()
   clearTimeout(o.timer)
   // 400ms 内的连续操作合并成一次请求（后点的覆盖先点的）
   o.timer = setTimeout(() => {
@@ -1128,50 +1277,124 @@ function renderSlash() {
 }
 function pickSlash(i) {
   const c = slashList[i]; if (!c) return
+  const d = draftFor(); if (d) d.messageId = null
   $('#input').value = '/' + c.name + ' '; $('#slash')?.remove(); slashList = []; autosize(); $('#input').focus()
 }
 
-// 待发送的图片
-let attachments = []
-const allowsFiles = () => sessions.has(current) && sessions.get(current).tool !== 'pi'
-function addFiles(list) {
-  if (!allowsFiles() || $('#input').disabled) return
-  for (const f of list) attachments.push({ file: f, url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null })
-  renderThumbs()
+// Keep upload progress and file selections with the draft's own session.
+const drafts = new Map()
+function draftFor(id = current) {
+  if (!id) return null
+  if (!drafts.has(id)) drafts.set(id, { text: '', files: [], sending: false })
+  return drafts.get(id)
 }
-function renderThumbs() {
-  $('#thumbs').innerHTML = attachments.map((a, i) => `<div class="thumb ${a.url ? '' : 'doc'}">${a.url ? `<img src="${a.url}">` : `<span>${esc(a.file.name)}</span>`}<button data-i="${i}" aria-label="移除">×</button></div>`).join('')
-  updateSend()
+const limits = () => me?.attachmentLimits || { maxFile: 100_000_000, maxFiles: 5, maxTotal: 200_000_000 }
+const allowsFiles = () => {
+  const s = sessions.get(current)
+  return s && (s.supportsAttachments ?? s.tool !== 'pi')
+}
+const acceptsFiles = () => allowsFiles() && !$('#input').disabled && !draftFor()?.sending
+function addFiles(list) {
+  if (!acceptsFiles()) return
+  const d = draftFor(), { maxFile, maxFiles, maxTotal } = limits()
+  let total = d.files.reduce((n, a) => n + a.file.size, 0)
+  d.error = ''; d.uploadFailed = false
+  for (const file of list) {
+    if (file.size > maxFile) { d.error ||= '「' + (file.name || '附件') + '」超过单文件 ' + readableSize(maxFile) + '，未添加。'; continue }
+    if (d.files.length >= maxFiles) { d.error ||= '每条消息最多 ' + maxFiles + ' 个附件，未添加其余文件。'; break }
+    if (total + file.size > maxTotal) { d.error ||= '每条消息的附件合计不能超过 ' + readableSize(maxTotal) + '，未添加其余文件。'; continue }
+    d.files.push({ file, uploaded: null }); total += file.size; d.messageId = null
+  }
+  renderDraftFiles()
+}
+function renderDraftFiles() {
+  const d = draftFor()
+  $('#draftFiles').innerHTML = (d?.files || []).map((a, i) => {
+    const name = esc(a.file.name || '附件')
+    return `<div class="draft-file" title="${name}"><span>${name}</span><button data-i="${i}" aria-label="移除：${name}" ${d.sending ? 'disabled' : ''}><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></div>`
+  }).join('')
+  updateSend(); updateAttachmentStatus()
+}
+function updateAttachmentStatus() {
+  const d = draftFor()
+  const text = d?.sending ? d.status : d?.error || ''
+  const panel = $('#attachmentStatus'), caption = $('#attachmentStatusText'), bar = $('#attachmentProgress'), percent = $('#attachmentPercent')
+  const progress = d?.sending && d.progress
+  panel.hidden = !text; panel.classList.toggle('error', !!d?.error)
+  if (caption.textContent !== text) caption.textContent = text || ''
+  bar.hidden = percent.hidden = !progress
+  if (progress) { bar.max = progress.total || 1; bar.value = progress.loaded; percent.textContent = Math.round(progress.loaded / bar.max * 100) + '%' }
 }
 function updateSend() {
-  const files = allowsFiles()
-  $('#send').disabled = $('#input').disabled || (!$('#input').value.trim() && !(files && attachments.length))
-  $('#attach').disabled = !files || $('#input').disabled
+  const files = allowsFiles(), d = draftFor(), input = $('#input'), button = $('#send')
+  input.readOnly = !!d?.sending
+  button.disabled = input.disabled || !!d?.sending || (!input.value.trim() && !(files && d?.files.length)) || (!files && !!d?.files.length)
+  button.setAttribute('aria-label', d?.uploadFailed ? '重试发送' : '发送')
+  $('#attach').disabled = !files || input.disabled || !!d?.sending
   $('#attach').style.display = files ? '' : 'none'
+  $('#attach').title = '添加文件（单文件 ' + readableSize(limits().maxFile) + '，也可拖入）'
 }
-function autosize() { const t = $('#input'); t.style.height = '36px'; t.style.height = Math.min(t.scrollHeight, 220) + 'px'; updateSend() }
+function autosize() { const t = $('#input'); t.style.height = '36px'; t.style.height = Math.max(36, Math.min(t.scrollHeight, 220)) + 'px'; updateSend() }
+
+function uploadAttachment(id, file, progress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/sessions/' + encodeURIComponent(id) + '/files')
+    xhr.responseType = 'json'; xhr.timeout = 300_000
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'file'))
+    xhr.upload.onprogress = (e) => progress(e.loaded)
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) return resolve(xhr.response)
+      reject(new Error(xhr.response?.error || (xhr.status === 413 ? '入口拒绝了该附件的大小' : '上传失败（' + xhr.status + '）')))
+    }
+    xhr.onerror = () => reject(new Error('网络连接中断'))
+    xhr.ontimeout = () => reject(new Error('上传超时'))
+    xhr.onabort = () => reject(new Error('上传已取消'))
+    xhr.send(file)
+  })
+}
 
 async function send() {
-  const id = current, text = $('#input').value.trim(), outgoing = allowsFiles() ? [...attachments] : []
-  if ((!text && !outgoing.length) || $('#input').disabled) return
-  $('#send').disabled = true
+  const id = current, d = draftFor(), text = $('#input').value.trim()
+  if (!d || d.sending || $('#input').disabled || (!text && !d.files.length) || (d.files.length && !allowsFiles())) return
+  d.text = $('#input').value
+  d.messageId ||= globalThis.crypto?.randomUUID?.()
+  d.sending = true; d.error = ''; d.uploadFailed = false; d.status = '正在发送消息…'
+  let activeFile = null
+  renderDraftFiles()
+  const refresh = () => { if (current === id) updateAttachmentStatus() }
   try {
-    const files = []
-    for (const a of outgoing) {
-      const r = await fetch('/api/upload', { method: 'POST', headers: { 'content-type': a.file.type, 'x-filename': encodeURIComponent(a.file.name || 'image') }, body: a.file })
-      const j = await r.json()
-      if (!r.ok) throw new Error(j.error || '上传失败')
-      files.push(j.id)
+    const total = d.files.reduce((n, a) => n + a.file.size, 0)
+    let loaded = 0
+    for (let i = 0; i < d.files.length; i++) {
+      if (!drafts.has(id)) return
+      const a = d.files[i]
+      if (!a.uploaded) {
+        activeFile = a.file
+        d.progress = { total, loaded }
+        d.status = '正在上传附件 ' + (i + 1) + '/' + d.files.length + '：' + (a.file.name || '附件'); refresh()
+        a.uploaded = await uploadAttachment(id, a.file, (bytes) => {
+          d.progress.loaded = loaded + bytes
+          if (bytes >= a.file.size) d.status = '正在处理附件 ' + (i + 1) + '/' + d.files.length + '…'
+          refresh()
+        })
+      }
+      loaded += a.file.size
     }
-    await api(`/api/sessions/${id}/messages`, { method: 'POST', body: JSON.stringify({ text, files }) })
-    if (current !== id) return
-    sentAt = Date.now(); renderThinking()
-    $('#input').value = ''
-    attachments.forEach((a) => a.url && URL.revokeObjectURL(a.url)); attachments = []
-    renderThumbs(); autosize()
+    if (!drafts.has(id)) return
+    activeFile = null; d.progress = null; d.status = '正在发送消息…'; refresh()
+    await api('/api/sessions/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify({ text, files: d.files.map((a) => a.uploaded.id), clientId: d.messageId }) })
+    if (current === id) { sentAt = Date.now(); renderThinking(); $('#input').value = '' }
+    d.files = []; d.text = ''; d.messageId = null
+  } catch (e) {
+    if (e.code === 'attachment_missing') d.files.forEach((a) => { a.uploaded = null })
+    d.error = (activeFile ? '「' + (activeFile.name || '附件') + '」上传失败：' : '发送失败：') + e.message + '。草稿已保留，可点发送重试。'
+    d.uploadFailed = true
+  } finally {
+    d.sending = false; d.progress = null
+    if (current === id) { renderDraftFiles(); autosize() }
   }
-  catch (e) { alert(e.message) }
-  finally { updateSend() }
 }
 
 // ---------- 实时连接：心跳看门狗 + 断线重连后补齐漏掉的内容 ----------
@@ -1188,10 +1411,15 @@ async function resync() {
     await loadSessions()
     const id = current
     if (id) {
-      const evs = await api(`/api/sessions/${id}/events?after=${lastSeq}`)
-      if (current === id && evs.length) appendEvents(evs)
+      const evs = await api('/api/sessions/' + id + '/events?after=' + lastSeq)
+      if (current !== id) return
+      if (evs.length) appendEvents(evs)
+      // Don't apply an older pending snapshot to messages that just arrived over WebSocket.
+      const waiting = [...document.querySelectorAll('.ev.user.web .pending')].map((el) => el.parentElement.dataset.uid.slice(4))
       const { ids } = await api(`/api/sessions/${id}/pending`)
-      if (current === id) document.querySelectorAll('.ev.user.web .pending').forEach((el) => { if (!ids.includes((el.parentElement.dataset.uid || '').slice(4))) el.remove() })
+      if (current !== id) return
+      const queued = new Set(ids)
+      for (const mid of waiting) if (!queued.has(mid)) markDelivered(mid)
       renderTop(); renderThinking()
     }
   } catch (e) { /* 网络还没恢复，下次重连会再来 */ } finally { resyncing = false }
@@ -1234,7 +1462,7 @@ function connectWS() {
     if (m.t === 'hosts' && newDlg.open) loadHosts().then(renderNewDlg)
     if (m.t === 'spawned' && m.spawnId === pendingSpawn) { pendingSpawn = null; newDlg.close(); $('#ndPrompt').value = ''; open(m.sessionId) }
     if (m.t === 'spawn_error' && m.spawnId === pendingSpawn) { pendingSpawn = null; $('#ndErr').textContent = m.error; $('#ndGo').disabled = false; $('#ndGo').textContent = '创建' }
-    if (m.t === 'delivered') m.ids.forEach((id) => { delivered.add(id); document.querySelector(`[data-uid="web-${id}"] .pending`)?.remove() })
+    if (m.t === 'delivered') m.ids.forEach(markDelivered)
   }
   ws.onclose = () => { if (wsConn !== ws) return; wsConn = null; showConn(false); setTimeout(connectWS, Math.min(8000, 1000 * 2 ** wsAttempt++)) }
   ws.onerror = () => {}
@@ -1310,7 +1538,7 @@ async function remove(id) {
 // 删除后原地更新：正在看的会话被删了就回到欢迎页，不刷新整页
 const EMPTY = document.getElementById('events').innerHTML
 function showEmpty() {
-  current = null; lastSeq = 0; shownSeq.clear(); $('#thinking')?.remove()
+  current = null; lastSeq = 0; shownSeq.clear(); $('#thinking')?.remove(); $('#input').value = ''; renderDraftFiles()
   history.replaceState(null, '', location.pathname)
   $('#events').innerHTML = EMPTY
   for (const id of ['#topLogo', '#topTitle', '#topMeta', '#topRight']) $(id).innerHTML = ''
@@ -1320,13 +1548,25 @@ function showEmpty() {
 }
 function dropSession(id) {
   sessions.delete(id)
+  drafts.delete(id)
   if (current === id) showEmpty()
   renderList()
 }
-for (const t of ['claude', 'codex', 'pi']) $(`#toolChips button[data-tool="${t}"]`).innerHTML = logo(t) + toolName(t)
-document.querySelectorAll('#toolChips button').forEach((b) => b.onclick = () => {
-  filterTool = b.dataset.tool; document.querySelectorAll('#toolChips button').forEach((x) => x.classList.toggle('on', x === b)); renderList()
-})
+const toolButtons = document.querySelectorAll('#toolChips button')
+for (const b of toolButtons) {
+  const t = b.dataset.tool
+  if (t) {
+    b.title = toolName(t)
+    b.setAttribute('aria-label', b.title)
+    b.innerHTML = logo(t)
+    b.firstElementChild.setAttribute('aria-hidden', 'true')
+  }
+  b.onclick = () => {
+    filterTool = t
+    for (const button of toolButtons) button.setAttribute('aria-pressed', String(button === b))
+    renderList()
+  }
+}
 $('#onlineBtn').onclick = () => { filterOnline = !filterOnline; $('#onlineBtn').classList.toggle('on', filterOnline); renderList() }
 $('#userFilter').onchange = (e) => { filterUser = e.target.value; renderList() }
 // 用户下拉：从会话主人里汇总
@@ -1384,17 +1624,25 @@ $('#composer').addEventListener('click', (e) => {
   if (e.target.closest('#mreset')) return setModel({ effort: 'medium' }, true)
   if (e.target.closest('#multra')) { const s = sessions.get(current); if (s) setModel({ ultracode: display(s).ultracode !== true }, true) } // 立刻亮起 / 熄灭，不等本机确认
 })
+$('#composer').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#mpop') && (e.target.closest('#mpop') || e.target === $('#mchip'))) {
+    closeModelPop(); $('#mchip').focus()
+  }
+})
 // 用 composedPath：弹层结构重建（换了模型档位等）时 e.target 可能已脱离 DOM，closest 找不到 #mpop
 document.addEventListener('click', (e) => { if (!e.composedPath().some((n) => n.id === 'mpop' || n.id === 'mchip')) closeModelPop() })
 $('#attach').onclick = () => $('#fileInput').click()
 $('#fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = '' }
-$('#thumbs').onclick = (e) => { const b = e.target.closest('button'); if (b) { const u = attachments[b.dataset.i].url; u && URL.revokeObjectURL(u); attachments.splice(b.dataset.i, 1); renderThumbs() } }
-$('#input').addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (allowsFiles() && fs.length) { e.preventDefault(); addFiles(fs) } })
+$('#draftFiles').onclick = (e) => {
+  const b = e.target.closest('button'), d = draftFor()
+  if (!d || !b || d.sending) return
+  d.files.splice(Number(b.dataset.i), 1); d.messageId = null; d.error = ''; d.uploadFailed = false; renderDraftFiles()
+}
 const comp = $('#composer')
-document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); if (allowsFiles() && !$('#input').disabled) comp.classList.add('drag') } })
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); if (acceptsFiles()) comp.classList.add('drag') } })
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) comp.classList.remove('drag') })
-document.addEventListener('drop', (e) => { if (e.dataTransfer?.files.length) { e.preventDefault(); comp.classList.remove('drag'); if (!$('#input').disabled) addFiles(e.dataTransfer.files) } })
-$('#input').oninput = () => { autosize(); slashIdx = 0; renderSlash() }
+document.addEventListener('drop', (e) => { if (e.dataTransfer?.files.length) { e.preventDefault(); comp.classList.remove('drag'); addFiles(e.dataTransfer.files) } })
+$('#input').oninput = () => { const d = draftFor(); if (d) { d.text = $('#input').value; d.messageId = null } autosize(); slashIdx = 0; renderSlash() }
 $('#composer').addEventListener('mousedown', (e) => { const it = e.target.closest('.slash .it'); if (it) { e.preventDefault(); pickSlash(+it.dataset.i) } })
 $('#input').addEventListener('blur', () => setTimeout(() => $('#slash')?.remove(), 150))
 $('#input').onkeydown = (e) => {
@@ -1438,6 +1686,7 @@ setInterval(() => { renderList(); if (current) renderTop() }, 60000)
   me = await api('/api/me')
   $('#me').textContent = me.email
   $('#meAvatar').textContent = (me.email[0] || '?').toUpperCase()
+  $('#accountBtn').disabled = !me.accessLogout
   await loadSessions()
   connectWS()
   const h = location.hash.slice(1)

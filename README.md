@@ -6,6 +6,7 @@
 - **双向同步**：你的输入、AI 的回复、工具调用实时出现在网页上；网页上的消息几秒内进到本机会话。
 - **只同步你想分享的**：只有用 `ccs` 启动的会话才同步，以前的会话可以手动导入。
 - **不改任何程序**：只用 Claude Code / Codex / Pi 公开的扩展方式。
+- **会话不怕关终端、重启**：会话跑在 ccs 托管的 tmux 里，关掉终端窗口照常运行（`ccs attach` 接回）；机器重启后，重启前还开着的会话会自动 resume。
 
 ## 原理
 
@@ -55,6 +56,7 @@ node server.mjs
 ```bash
 cd server && npm install && DEV_USER=me@example.com node server.mjs
 # 打开 http://127.0.0.1:8790
+npm test   # 测试
 ```
 
 ## 接入本机
@@ -64,7 +66,7 @@ cd server && npm install && DEV_USER=me@example.com node server.mjs
 3. 登录：`ccs login ccs_xxx --server https://share.example.com`
 4. 以后用 `ccs claude`、`ccs codex`、`ccs pi` 代替原来的命令启动会话。
 
-完整使用文档见 [`client/guide.md`](client/guide.md)，部署好后也可以在 `<PUBLIC_URL>/guide` 查看。
+完整使用文档见 [`client/guide.md`](client/guide.md)，部署好后也可以在 `<PUBLIC_URL>/guide` 查看。macOS 上用 LaunchAgent 常驻部署、发版和回滚见 [`DEPLOY.md`](DEPLOY.md)。
 
 ## 安全提示
 

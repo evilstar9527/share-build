@@ -14,7 +14,7 @@ Share Build 让你在本机用原生终端跟 Claude Code / Codex / Pi 干活的
 
 1. 检查 Node.js 版本：`node --version`，需要 v18 或更高（v22 以下 ccs 会自带一个简易的 WebSocket 实现，功能一样）。版本不够就告诉用户先升级 Node（macOS 可用 `brew install node`），不要自作主张升级。
 2. 检查用户要用的工具能否启动：`claude --version`、`codex --version` 或 `pi --version`。Pi 接入已用 Pi 1.7.0 验证（该版本要求 Node 22.19+）；不用 Pi 的用户仍可用 Node 18+ 运行 ccs。
-3. 安装 ccs：`curl -fsSL {{SERVER}}/agent/install | sh`。它会装到 `~/.local/bin/ccs`，并在 `~/.claude/skills/` 和 `~/.codex/skills/` 下放一个 `share-build` skill；如果 `~/.local/bin` 不在 PATH 里，提醒用户把 `export PATH="$HOME/.local/bin:$PATH"` 加到 shell 配置文件里。
+3. 安装 ccs：`curl -fsSL {{SERVER}}/agent/install | sh`。它会装到 `~/.local/bin/ccs`，并给已配置的 Claude Code / Codex 和已安装或已配置的 Pi 添加 `share-build` skill。Pi 默认装到 `~/.pi/agent/skills/share-build`；设置了 `PI_CODING_AGENT_DIR` 则装到该目录下的 `skills/share-build`。如果 `~/.local/bin` 不在 PATH 里，提醒用户把 `export PATH="$HOME/.local/bin:$PATH"` 加到 shell 配置文件里。
 4. 登录：执行用户给你的那条 `ccs login ccs_... --server {{SERVER}}`。用户没给 token 的话，请他打开网页，点左上角「接入本机」生成。不要把 token 写进任何文件或提交到仓库。
 5. 验证：执行 `ccs status`，显示「连接正常」就说明装好了。
 6. 告诉用户以后怎么用（见下面「日常使用」），并提醒：`ccs claude` 每次启动会多一个开发版 channel 的确认框，选「I am using this for local development」回车即可。
@@ -23,8 +23,8 @@ Share Build 让你在本机用原生终端跟 Claude Code / Codex / Pi 干活的
 
 ## 第一次使用（手动安装）
 
-1. 打开 {{SERVER}} ，用团队邮箱登录（允许哪些邮箱由 Cloudflare Access 策略决定）。
-2. 点左上角「接入本机」。可以直接点「复制给 AI 助手」，把复制的内容粘给本机的 Claude Code / Codex，让它帮你装；也可以按下面手动装。
+1. 打开 {{SERVER}} ，用已获授权的邮箱按登录页提示登录。
+2. 点左上角「接入本机」。可以直接点「复制给 AI 助手」，把复制的内容粘给本机的 Claude Code / Codex / Pi，让它帮你装；也可以按下面手动装。
 3. 安装：`curl -fsSL {{SERVER}}/agent/install | sh`（需要 Node 18+）。
 4. 在弹窗里点「生成 token」，把生成的 `ccs login ...` 命令复制到终端执行。token 相当于你的身份，不要发给别人；换电脑或泄露了就重新生成一个。
 
@@ -53,7 +53,9 @@ Share Build 让你在本机用原生终端跟 Claude Code / Codex / Pi 干活的
 
 直接用 `pi` 打开的会话不会自动共享，也不支持中途开启共享。要共享旧会话，先退出原来的 Pi，再用 `ccs pi --session 会话ID` 打开。共享时用 `/new`、`/resume`、`/fork` 换会话或用 `/tree` 换分支，会停止共享，不会把切过去的会话或分支自动公开。
 
-Pi 首版支持在网页查看和发送文字；Pi 忙时，网页消息等当前任务结束后再投递。不支持网页新建 Pi 会话、附件、斜杠命令或切换模型。
+在线的 Pi 会话会在网页输入框旁显示当前模型。点模型名称就能切换模型和思考等级，选项来自这个 Pi 会话的可用模型和各模型支持的档位。在终端切换也会同步到网页；Pi 忙时，网页改动会在当前任务结束后应用。只有会话主人和被允许发消息的同事可以切换。
+
+Pi 支持网页文字和附件，忙时会等当前任务结束后再投递网页消息。如果网页看不到附件按钮或模型名称，请在本机重新执行安装命令更新 ccs，再用 `ccs pi --session 会话ID` 打开。网页仍不支持新建 Pi 会话或发送斜杠命令。
 
 ## 在网页上用 / 命令
 
@@ -97,11 +99,11 @@ ccs app stop <ID> # 停止同步
 
 ## 让 AI 帮你共享
 
-安装时会给 Claude Code 和 Codex 各装一个 `share-build` skill。之后在任何会话里直接说：
+安装后，Claude Code、Codex 和 Pi 都可以使用 `share-build` skill。直接对 AI 说：
 
-- 「把这个会话共享到 share-build」：AI 会执行 `ccs import claude --current --follow`，把当前会话传到网页并只读实时同步，再给你链接
-- 「把我昨天那个调登录 bug 的会话共享出去」：AI 会用 `ccs ls` 帮你找到会话再导入
-- 「怎么开一个大家都能看到的会话」：AI 会告诉你用 `ccs claude` / `ccs codex` 启动
+- 「把这个会话共享到 share-build」：Claude Code / Codex 可以导入并开启只读实时同步；Pi 不能中途开启共享，需要退出后用 `ccs pi --session <会话ID>` 重新打开
+- 「把我昨天那个调登录 bug 的会话共享出去」：Claude Code / Codex 可以用 `ccs ls` 查找再导入；Pi 可以用 `ccs pi --resume` 选择旧会话
+- 「怎么开一个大家都能看到的会话」：AI 会告诉你用 `ccs claude` / `ccs codex` / `ccs pi` 启动
 
 ## 把以前的会话放到网页上
 
@@ -129,33 +131,40 @@ fork 之后两边各自独立：原会话里新说的话不会进 fork，反之�
 ## 在网页上和同事协作
 
 - **看会话**：左侧是团队所有人同步上来的会话，可以按「我的」「在线」筛选。点进去能看到完整对话，灰色小字是 AI 执行过的命令。
-- **发消息**：底部输入框，Enter 发送，Shift+Enter 换行。可以点「+」、直接粘贴或拖进来附带图片和文件，对方本机的 AI 会收到文件并自己打开查看。会话在线时几秒内送进对方终端；离线时先排队，等对方在本机恢复会话后自动送达。
+- **发消息**：底部输入框，Enter 发送，Shift+Enter 换行。会话离线时先排队，等对方在本机恢复会话后自动送达。
 - **重命名 / 删除**：鼠标移到左侧会话上，点「⋯」。删除只清掉网页上的记录并停止同步，本机会话不受影响。
 - **谁能发消息**：默认同事都可以给你的会话发消息。不想让别人发，就在会话顶部关掉「允许同事发消息」（只有会话主人能看到这个开关）。
 
+### 附件
+
+- **网页发送**：点输入框旁的「+」，或拖入图片、PDF 等文件。可以不写文字，只发附件。单个文件最多 **100 MB（100,000,000 字节）**；每条消息最多 5 个附件、合计 200 MB。上传失败会保留草稿，可以重试。「已送达」表示本机会话已收到，不代表模型已经读过文件。
+- **网页查看**：图片附件在同一个消息气泡里显示，每条消息最多展示前三张，点击图片可下载原文件。其他附件显示文件名，点击下载。网页不会读取本机目录，也不会自动同步 Pi 终端中粘贴或由工具读取的图片。
+- **本机接收**：文件下载到 `~/.ccs/files/`，消息只带本机文件路径，Agent 可以按需打开。附件与会话记录使用相同的网页可见范围。
 > 注意：同事发来的消息是在你的电脑上、以你的权限执行的，AI 可以读写你的文件、运行命令。涉及敏感项目或生产环境时，关掉「允许同事发消息」，或者不要用 ccs 启动。
 
 ## 常见问题
 
-**网页上看不到我的会话？** 确认是用 `ccs claude` / `ccs codex` 启动的、执行过 `ccs login`，并且会话已经发过一条消息。还不行就看日志 `~/.ccs/ccs.log`。
+**网页上看不到我的会话？** 确认是用 `ccs claude` / `ccs codex` / `ccs pi` 启动的、执行过 `ccs login`，并且会话已经发过一条消息。还不行就看日志 `~/.ccs/ccs.log`。
 
 **`ccs codex` 刚启动时打的字没反应？** Codex 启动时要先加载组件，这期间的输入可能会丢。等出现「Ask Codex to do anything」再输入。
 
 **会影响我平时直接用 claude 吗？** 不会。ccs 会在 Claude Code 里注册一个名为 `ccs` 的用户级 MCP，但它只在 `ccs claude` 启动的会话里工作，普通 `claude` 会话里它什么都不做。
 
-**怎么更新？** 重新执行安装命令即可。
+**怎么更新？** 执行 `ccs update`。它会从已配置的服务端（未配置时用默认 Share Build 服务）下载最新版，更新 ccs、Pi 扩展和 `share-build` skill，保留登录配置。新启动的会话会使用更新后的版本。如果旧版还没有 `ccs update`，先重跑一次上面的安装命令。
 
 **怎么卸载？**
 
 ```bash
 claude mcp remove -s user ccs
-rm -rf ~/.ccs ~/.local/bin/ccs ~/.claude/skills/share-build ~/.codex/skills/share-build
+rm -rf ~/.ccs ~/.local/bin/ccs ~/.claude/skills/share-build ~/.codex/skills/share-build ~/.pi/agent/skills/share-build
 ```
+
+如果设置了 `PI_CODING_AGENT_DIR`，请改为删除该目录下的 `skills/share-build`。
 
 ## 原理
 
 - **本机 → 网页**：ccs 读取 Claude Code（`~/.claude/projects/`）和 Codex（`~/.codex/sessions/`）自己写的会话记录文件，把新内容推送到服务端。
 - **网页 → 本机**：Claude 用官方的 channels 机制把消息推进正在运行的会话；Codex 用官方命令 `codex queue`。
-- **Pi**：`ccs pi` 显式加载 Pi 官方扩展，用当前分支的记录同步用户文字、回复和工具调用摘要，不上传思考内容或工具输出；网页文字用扩展 API 投入相同的会话。
+- **Pi**：`ccs pi` 从当前分支同步用户文字、回复和工具调用摘要；不上传贴图、思考内容或工具输出。网页消息通过 Pi 扩展 API 投递到同一个会话，附件以本机路径交付，送达回执基于已持久化的消息。
 - **不改任何程序**：只用 Claude Code 和 Codex 公开的扩展方式。
 - **安全**：网页经 Cloudflare Access 用团队邮箱登录，服务端校验登录凭证；本机 ccs 用个人 token 连接。
