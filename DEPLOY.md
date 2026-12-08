@@ -112,3 +112,42 @@ tail -n 40 "$HOME/Library/Logs/Share Build/server.log"
 3. 用测试会话从本机同步一条消息，确认网页显示；从网页发一条无敏感内容的消息，确认本机收到了。重启服务，确认会话记录和附件保留、ccs 重连后在线。
 4. 用测试账号点开侧栏账号面板，点击「退出登录」，确认进入 Cloudflare 原生退出流程，`ccs status` 仍显示连接正常。通过以上验收后再把内测地址交给其他人。
 5. 更新前备份整个数据目录（先停服务，或用一致性快照；不要在线只拷贝 `share.db`），并把旧 plist 备份到 `~/Library/LaunchAgents` 之外。构建新版本和生成新 plist 后，先 `launchctl bootout` 旧服务，替换 plist，再 `launchctl bootstrap` 并重新验收。回滚时恢复旧 plist 指向旧版本；不兼容的数据变更还须停服务并恢复对应备份。备份含会话、附件和 ccs token，须限制访问。
+
+## 5. 正式实例的日常更新
+
+下面假设正式实例跑在部署主机的 `~/share-build/releases/<提交>/`，LaunchAgent（例如 `com.share-build.server`）的 `ProgramArguments` 指向其中的 `server/server.mjs`；数据在 `~/share-build/data/`，备份放 `~/share-build/backups/`。服务端同时分发 `ccs.mjs`、Pi 扩展和文档，所以客户端改动也要按这个流程发版，同事再执行 `ccs update`。
+
+在开发机的仓库里，从**已合入 main 的提交**发版：
+
+```sh
+host=deploy@your-mac.local                # 部署主机
+label=com.share-build.server              # 正式服务的 LaunchAgent
+url=https://share.example.com             # 正式实例地址
+rev=$(git rev-parse HEAD)
+prev=<当前线上的提交>                     # launchctl print gui/$(id -u)/$label 里能看到
+# 1. 在部署主机上解出新版本；依赖没变就沿用上个版本的 node_modules（变了就在新目录里 npm ci --omit=dev），并跑测试
+git archive --format=tar "$rev" | ssh "$host" "set -e; r=~/share-build/releases/$rev; test ! -e \$r; mkdir -p \$r; tar -xf - -C \$r
+  cp -R ~/share-build/releases/$prev/server/node_modules \$r/server/; cd \$r/server && node --test *.test.mjs ../client/*.test.mjs"
+# 2. 停服务、备份数据和 plist、指向新版本、启动
+ssh "$host" "set -e; p=~/Library/LaunchAgents/$label.plist; b=~/share-build/backups/deploy-\$(date +%Y%m%d-%H%M%S)-${rev:0:7}
+  mkdir -p \$b; cp \$p \$b/; launchctl bootout gui/\$(id -u)/$label; sleep 1; cp -Rp ~/share-build/data \$b/data
+  /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:1 /Users/<部署账号>/share-build/releases/$rev/server/server.mjs' \$p
+  launchctl bootstrap gui/\$(id -u) \$p"
+# 3. 验收：线上分发的 ccs.mjs 和这个提交一致
+curl -fsS "$url/agent/ccs.mjs" | md5; git show "${rev}:client/ccs.mjs" | md5  # zsh 里要写 ${rev}，否则 :c 会被当成修饰符
+```
+
+回滚：把 plist 的 `ProgramArguments:1` 改回旧版本目录，`bootout` / `bootstrap` 一次即可；数据不兼容时再用对应备份里的 `data/` 覆盖。
+
+### 手动测 ccs 客户端（不碰线上）
+
+`CCS_CONFIG` 让 ccs 读另一份配置，配合本地服务端就能端到端测试，不会在线上留下测试会话：
+
+```sh
+DATA_DIR=$(mktemp -d) DEV_USER=me@example.test PORT=8799 PUBLIC_URL=http://127.0.0.1:8799 node server/server.mjs &
+tok=$(curl -s -X POST http://127.0.0.1:8799/api/token | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
+echo "{\"server\":\"http://127.0.0.1:8799\",\"token\":\"$tok\"}" > /tmp/ccs-test.json
+cd 某个项目 && CCS_CONFIG=/tmp/ccs-test.json node ~/share-build/client/ccs.mjs claude
+```
+
+注意：从仓库目录直接运行 `ccs.mjs claude` 会把用户级 MCP `ccs` 改指到仓库里的这份文件，测完用安装版的 `ccs claude` 启动一次（它发现注册的路径不是自己，会改回 `~/.ccs/ccs.mjs`）。工作模式的规则可以用 `node client/ccs.mjs privacy --profile` 查看；macOS 不把沙箱拒绝写进系统日志，排查时用 `claude --debug`，在 `~/.claude/debug/*.txt` 里找 `EPERM`。

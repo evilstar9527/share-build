@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent'
-import { Link, downloadAttachment, fileMessage, toolSummary } from './ccs.mjs'
+import { Link, downloadAttachment, fileMessage, privacyFromEnv, toolSummary } from './ccs.mjs'
 
 const SHARE = 'CCS_PI_SHARE'
 const WEB_MESSAGE = 'share-build'
@@ -159,7 +159,7 @@ function share(pi: ExtensionAPI, ctx: ExtensionContext, id: string, file: string
       const title = manager.getSessionName()?.slice(0, 120) || fallbackTitle || 'Pi'
       if (!link) {
         link = new Link({ onInbox, onControl })
-        link.setSession({ id: sid, tool: 'pi', title, cwd: ctx.cwd, host: hostname(), attachmentVersion: 1, ...modelState() })
+        link.setSession({ id: sid, tool: 'pi', title, cwd: ctx.cwd, host: hostname(), attachmentVersion: 1, privacy: privacyFromEnv(), ...modelState() })
         link.start()
       } else link.update({ title })
       for (let i = 0; i < events.length; i += 200) link.push(events.slice(i, i + 200))

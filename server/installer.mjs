@@ -48,6 +48,10 @@ for d do
   echo "已安装 share-build skill 到 $d/skills/share-build"
 done
 echo "ccs 已安装到 ~/.local/bin/ccs（需要 Node 18+）"
-command -v tmux >/dev/null 2>&1 || echo "提示：没检测到 tmux。装上后（brew install tmux）才能从网页执行 /compact 等内置命令"
+if ! command -v tmux >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
+  echo "安装 tmux（ccs 用它托管会话：关掉终端窗口会话也不会结束）…"
+  HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux >/dev/null 2>&1 || true
+fi
+command -v tmux >/dev/null 2>&1 || echo "提示：没检测到 tmux。没有它，关掉终端窗口会话就会结束，网页上也执行不了 /compact 等内置命令；请先装上（brew install tmux）"
 `
 }

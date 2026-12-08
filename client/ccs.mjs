@@ -9,7 +9,8 @@
 //   ccs import <claude|codex> <id|--last|--current> [--follow]  把已有会话导入网页（--follow 继续只读实时同步）
 //   ccs app [序号|ID]                   GPT app（ChatGPT 桌面版 Codex）的对话：列出 / 双向同步到网页
 //   ccs host [install]                  本机常驻：网页上可选这台机器新建会话（install 设为开机自启）
-//   ccs attach [序号]                    接管网页上创建、在本机后台运行的会话
+//   ccs attach [序号]                    接回后台运行的会话（关掉的终端、网页上创建的），或 resume 重启前没结束的会话
+//   ccs privacy [--profile]             查看工作模式：当前目录的会话能访问哪些目录
 //   ccs status                          检查登录和连接
 //   ccs update                          更新 ccs、Pi 扩展和已安装工具的 share-build skill
 //
@@ -30,7 +31,7 @@ if (Number(process.versions.node.split('.')[0]) < 18) { console.error(`ccs 需�
 
 const VERSION = '0.1.0'
 const HOME = os.homedir()
-const CFG_PATH = path.join(HOME, '.ccs', 'config.json')
+const CFG_PATH = process.env.CCS_CONFIG || path.join(HOME, '.ccs', 'config.json') // CCS_CONFIG：测试时指到别的服务端
 const LOG_PATH = path.join(HOME, '.ccs', 'ccs.log')
 const CLAUDE_DIR = path.join(HOME, '.claude')
 const CODEX_DIR = process.env.CODEX_HOME || path.join(HOME, '.codex')
@@ -316,9 +317,12 @@ function claudeEvents(e) {
   return out
 }
 
-function findClaudeTranscript(sessionId) {
+function findClaudeTranscript(sessionId, cwd) {
   const dir = path.join(CLAUDE_DIR, 'projects')
-  for (const p of fs.readdirSync(dir)) {
+  // 先按目录直接找：工作模式下列不了 projects 目录
+  if (cwd) { const f = path.join(dir, claudeProject(cwd), sessionId + '.jsonl'); if (fs.existsSync(f)) return f }
+  let names = []; try { names = fs.readdirSync(dir) } catch {}
+  for (const p of names) {
     const f = path.join(dir, p, sessionId + '.jsonl')
     if (fs.existsSync(f)) return f
   }
@@ -415,18 +419,242 @@ function tmuxConf() {
   ].join('\n'))
   return conf
 }
+const tmuxAlive = (sock) => { try { execFileSync('tmux', ['-L', sock, 'has-session'], { stdio: 'ignore' }); return true } catch { return false } }
+// 在独立的 tmux server 里跑 `ccs <args>`：tmux server 就是会话的 holder，关掉终端窗口只是断开，会话照常运行
+function tmuxNew(sock, { cwd, cols = 200, rows = 50, args, env = {} }) {
+  execFileSync('tmux', ['-L', sock, '-f', tmuxConf(), 'new-session', '-d', '-s', 'ccs', '-x', String(cols), '-y', String(rows), '-c', cwd,
+    'env', ...Object.entries({ CCS_SOCK: sock, ...env }).map(([k, v]) => `${k}=${v}`), process.execPath, fileURLToPathSafe(), ...args], { stdio: 'ignore', env: process.env })
+}
 function wrapInTmux(sub, args) {
   if (process.env.TMUX || process.env.CCS_NO_TMUX === '1') return false // 已经在 tmux 里，或用户关掉了
-  if (!hasTmux()) { console.error('ccs: 没装 tmux，网页上的 Claude/Codex 内置 / 命令（如 /compact）用不了；装上 tmux 后重新启动即可（brew install tmux）'); return false }
-  const conf = tmuxConf()
+  if (!hasTmux()) { console.error('ccs: 没装 tmux，会话直接跑在这个终端里：关掉终端窗口会话就结束，网页上也执行不了 /compact 等内置命令。装上 tmux 后重新启动即可（brew install tmux）'); return false }
+  sweepSessions()
   const sock = `ccs-${process.pid}`
-  const cols = process.stdout.columns || 160, rows = process.stdout.rows || 45
-  execFileSync('tmux', ['-L', sock, '-f', conf, 'new-session', '-d', '-s', 'ccs', '-x', String(cols), '-y', String(rows), '-c', process.cwd(),
-    process.execPath, fileURLToPathSafe(), sub, ...args], { stdio: 'ignore', env: process.env })
+  tmuxNew(sock, { cwd: process.cwd(), cols: process.stdout.columns || 160, rows: process.stdout.rows || 45, args: [sub, ...args] })
   const a = spawn('tmux', ['-L', sock, 'attach', '-t', 'ccs'], { stdio: 'inherit' })
   process.on('SIGINT', () => {})
-  a.on('exit', (code) => process.exit(code ?? 0))
+  a.on('exit', (code) => {
+    if (tmuxAlive(sock)) try { console.error('ccs: 会话还在后台运行，网页照常同步；ccs attach 可以接回来') } catch {}
+    process.exit(code ?? 0)
+  })
   return true
+}
+
+// ---------------- 会话登记：机器重启后能 resume 回来 ----------------
+// 每个 tmux 里的会话在 ~/.ccs/sessions/<sock>.json 记下 工具 / 会话 ID / 目录 / 开机时间。
+// 正常退出（/exit、Ctrl-C）时删掉；进程被信号杀掉（关机、断电、kill）时留下。
+// 留下的记录：本次开机的说明是被手动杀掉的，直接清掉；上次开机的就是重启前还开着的，交给 ccs host / ccs attach 恢复。
+const SESS_DIR = path.join(HOME, '.ccs', 'sessions')
+let bootCache
+function bootId() {
+  if (bootCache !== undefined) return bootCache
+  try { bootCache = process.platform === 'darwin' ? execFileSync('sysctl', ['-n', 'kern.boottime']).toString().match(/sec = (\d+)/)?.[1] || '' : fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() } catch { bootCache = '' }
+  return bootCache
+}
+// macOS 校时后 kern.boottime 会挪几秒，差两分钟以内都算同一次开机
+const sameBoot = (a, b) => a === b || (/^\d+$/.test(a) && /^\d+$/.test(b) && Math.abs(a - b) < 120)
+function rememberSession(tool, id, cwd) {
+  const sock = process.env.CCS_SOCK
+  if (!sock || !id) return
+  try { fs.mkdirSync(SESS_DIR, { recursive: true }); fs.writeFileSync(path.join(SESS_DIR, sock + '.json'), JSON.stringify({ tool, id, cwd, boot: bootId() })) } catch {}
+}
+// 隔一阵碰一下记录文件，太久没动的（机器关了很久）不再自动恢复
+let touchedAt = 0
+function touchSession() {
+  const sock = process.env.CCS_SOCK
+  if (!sock || Date.now() - touchedAt < 10 * 60e3) return
+  touchedAt = Date.now()
+  try { const t = new Date(); fs.utimesSync(path.join(SESS_DIR, sock + '.json'), t, t) } catch {}
+}
+function forgetSession(sock = process.env.CCS_SOCK) { if (sock) try { fs.unlinkSync(path.join(SESS_DIR, sock + '.json')) } catch {} }
+// 重启前还开着、可以恢复的会话；顺手清掉本次开机里已经结束的记录
+const LOST_MAX_AGE = 3 * 86400e3
+function sweepSessions() {
+  const boot = bootId(), lost = []
+  for (const n of (fs.existsSync(SESS_DIR) ? fs.readdirSync(SESS_DIR) : [])) {
+    if (!n.endsWith('.json')) continue
+    const sock = n.slice(0, -5), f = path.join(SESS_DIR, n)
+    if (tmuxAlive(sock)) continue
+    const s = readJSON(f, null)
+    let age = Infinity; try { age = Date.now() - fs.statSync(f).mtimeMs } catch {}
+    if (!s?.id || !boot || sameBoot(s.boot, boot) || age > LOST_MAX_AGE) { forgetSession(sock); continue }
+    lost.push({ ...s, sock })
+  }
+  return lost
+}
+const resumeArgs = (s) => (s.tool === 'codex' ? ['codex', 'resume', s.id] : ['claude', '--resume', s.id])
+
+// ---------------- 工作模式：共享会话只看得到工作区 ----------------
+// 默认开启（仅 macOS）。用系统沙箱（sandbox-exec）包住 claude / codex / pi，连同它们起的所有子进程（Bash、MCP、脚本）：
+// home 目录里只放开「工作区」（当前仓库所属组织在本机的所有仓库和 worktree）、agent 自己的配置和各种构建缓存；
+// 其他东西（个人文件、别的组织的仓库、其他会话的记录、shell 配置里的密钥…）读不到也写不了。系统目录照常可用，网络不限制。
+// 关掉：CCS_PRIVACY=0 或 config.json 里 "privacy": false。多放开几个目录：config.json 里 "privacyAllow": ["~/foo"]；
+// 保留某些看起来像密钥的环境变量：config.json 里 "privacyEnv": ["NAME"]。
+const privacyOn = () => process.platform === 'darwin' && process.env.CCS_PRIVACY !== '0' && cfg().privacy !== false && fs.existsSync('/usr/bin/sandbox-exec')
+const expandHome = (p) => (p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p)
+const realDir = (p) => { try { return fs.realpathSync(p) } catch { return null } }
+
+// 从 dir 往上找 .git：返回工作树根目录、主仓库目录和 origin
+function gitInfo(dir) {
+  for (let d = dir; d !== path.dirname(d); d = path.dirname(d)) {
+    const g = path.join(d, '.git')
+    let st; try { st = fs.statSync(g) } catch { continue }
+    let common = g
+    if (st.isFile()) { // worktree：.git 是个文件，指向 <主仓库>/.git/worktrees/<名字>
+      const to = fs.readFileSync(g, 'utf8').match(/^gitdir:\s*(.+)$/m)?.[1]?.trim()
+      if (!to) return { root: d, main: d, origin: null }
+      const abs = path.resolve(d, to)
+      common = path.basename(path.dirname(abs)) === 'worktrees' ? path.dirname(path.dirname(abs)) : abs
+    }
+    return { root: d, main: path.dirname(common), origin: gitOrigin(common) }
+  }
+  return null
+}
+function gitOrigin(gitDir) {
+  try { return fs.readFileSync(path.join(gitDir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/)?.[1] || null } catch { return null }
+}
+// github.com/Acme/x.git、git@github.com:Acme/x → github.com/acme
+function gitOrg(url) {
+  const m = String(url || '').match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/]+([^/]+)\/[^/]+?\/?$/i)
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : null
+}
+// 本机 home 下的 git 仓库（4 层以内，跳过隐藏目录、Library、node_modules）
+function scanRepos() {
+  const out = [], skip = new Set(['Library', 'node_modules', 'Pictures', 'Movies', 'Music'])
+  const walk = (d, depth) => {
+    let es; try { es = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
+    if (es.some((e) => e.name === '.git' && e.isDirectory())) { out.push(d); return }
+    if (depth >= 4) return
+    for (const e of es) if (e.isDirectory() && !e.name.startsWith('.') && !skip.has(e.name)) walk(path.join(d, e.name), depth + 1)
+  }
+  walk(HOME, 0)
+  return out
+}
+function worktreesOf(repo) {
+  const dir = path.join(repo, '.git', 'worktrees')
+  let names = []; try { names = fs.readdirSync(dir) } catch {}
+  return names.map((n) => { try { return path.dirname(fs.readFileSync(path.join(dir, n, 'gitdir'), 'utf8').trim()) } catch { return null } }).filter(Boolean)
+}
+// 工作区：当前仓库所属组织在本机的所有仓库 + 它们的 worktree；不在仓库里就是当前目录（home 本身不算）
+function workspace(cwd) {
+  const info = gitInfo(cwd)
+  const org = gitOrg(info?.origin)
+  let roots
+  if (org) {
+    const repos = new Set([info.main, ...scanRepos().filter((r) => gitOrg(gitOrigin(path.join(r, '.git'))) === org)])
+    roots = [...repos].flatMap((r) => [r, ...worktreesOf(r)])
+  } else roots = info ? [info.root, ...worktreesOf(info.main)] : cwd === HOME ? [] : [cwd]
+  roots.push(...(cfg().privacyAllow || []).map(expandHome))
+  roots = [...new Set(roots.map(realDir).filter((r) => r && r !== HOME && r !== '/'))]
+  return { org, roots: roots.filter((r) => !roots.some((o) => o !== r && r.startsWith(o + '/'))).sort() }
+}
+
+// agent 自己要用、在 home 里的东西。rw：可读写；ro：只读
+const PRIVACY_RW = [
+  '.claude', '.claude.json', '.claude.json.backup', '.ccs', '.codex', '.pi', '.agents', '.local/share/claude', '.local/state/claude', '.cache',
+  '.config/claude', '.config/git', '.config/gh', '.ssh/known_hosts',
+  // 构建工具和缓存
+  'Library/Caches', 'Library/Developer', 'Library/Android', 'Library/pnpm', 'Library/Logs', '.gradle', '.android', '.m2', '.npm', '.pnpm-store', '.yarn',
+  '.bun', '.deno', '.cargo', '.rustup', 'go', '.nvm', '.fnm', '.volta', '.pyenv', '.rbenv', '.gem', '.cocoapods', '.swiftpm', '.konan', '.kotlin',
+  '.expo', '.pub-cache', '.local/share/mise', '.local/share/pnpm', '.local/share/uv', '.local/share/fnm', 'micromamba', '.docker',
+]
+const PRIVACY_RO = ['.local/bin', '.gitconfig', '.gitignore_global', '.gitignore', '.ssh/config', '.npmrc', '.yarnrc', '.yarnrc.yml', '.tmux.conf',
+  'Library/Preferences', 'Library/Keychains']
+// 放开的目录里，跨项目的记录再收回来：别的项目的会话记录 / 记忆、所有输入历史、改动快照、待办…
+const PRIVACY_HIDE = ['.claude/history.jsonl', '.claude/file-history', '.claude/todos', '.claude/backups', '.claude/debug', '.claude/paste-cache',
+  '.claude/tasks', '.claude/teams', '.claude/jobs', '.claude/agent-memory', '.claude.json.backup',
+  '.codex/history.jsonl', '.codex/log', '.codex/archived_sessions', '.codex/worktrees', '.ccs/config.json.bak']
+// 工具自己的目录：skill 软链接、~/.local/bin 里的软链接、MCP 命令，指到 home 里哪个工具目录就放开哪个（工具要读写自己的状态）
+function toolDirs() {
+  const targets = []
+  const links = (dir) => { let ns = []; try { ns = fs.readdirSync(dir) } catch {} ; for (const n of ns) { try { const f = path.join(dir, n); if (fs.lstatSync(f).isSymbolicLink()) targets.push(path.resolve(dir, fs.readlinkSync(f)), fs.realpathSync(f)) } catch {} } }
+  for (const d of ['.local/bin', '.claude/skills', '.claude/commands', '.claude/agents', '.codex/skills', '.codex/prompts', '.agents/skills', '.pi/agent/skills']) links(path.join(HOME, d))
+  const mcp = readJSON(path.join(HOME, '.claude.json'), {})?.mcpServers || {}
+  for (const v of Object.values(mcp)) if (v?.command?.startsWith('/')) targets.push(realDir(v.command) || v.command)
+  try { for (const m of fs.readFileSync(path.join(CODEX_DIR, 'config.toml'), 'utf8').matchAll(/^\s*command\s*=\s*"(\/[^"]+)"/gm)) targets.push(realDir(m[1]) || m[1]) } catch {}
+  const out = new Set()
+  for (const t of targets) {
+    if (!t?.startsWith(HOME + '/')) continue
+    const parts = path.relative(HOME, t).split(path.sep)
+    if ((parts[0] === '.local' || parts[0] === '.config') && parts.length > 2) out.add(path.join(HOME, parts[0], parts[1], parts[2]))
+    else if (parts[0].startsWith('.') && parts.length > 1) out.add(path.join(HOME, parts[0]))
+    else out.add(t)
+  }
+  return [...out]
+}
+const claudeProject = (dir) => dir.replace(/[^A-Za-z0-9]/g, '-') // Claude 按 cwd 命名项目目录
+// codex 的 rollout 按开始日期放：新会话只放开今天的目录，resume 再加上那个会话自己的文件
+function codexReadable(resumeId) {
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0')
+  const day = (y, m, dd) => path.join(CODEX_DIR, 'sessions', String(y), pad(m), pad(dd))
+  return [day(d.getFullYear(), d.getMonth() + 1, d.getDate()), day(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()), ...(resumeId ? codexFilesFor(resumeId) : [])]
+}
+const sbStr = (s) => JSON.stringify(s) // SBPL 字符串和 JSON 的转义规则一样（反斜杠、双引号）
+const sbRegexEsc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+
+// 注意：sandbox 按操作的具体程度匹配，allow file-read* 盖不过 deny file-read-data，所以放开时要把 file-read-data 写明
+const READ = 'file-read* file-read-data'
+function privacyProfile(ws, extraRead = []) {
+  const H = HOME, at = (p) => sbStr(path.join(H, p))
+  const roots = ws.roots.map((r) => `(subpath ${sbStr(r)})`).join(' ')
+  const projects = path.join(H, '.claude', 'projects')
+  return [
+    '(version 1)', '(allow default)',
+    // home 里的内容默认不可读写；目录本身可以 stat（路径解析要用）
+    `(deny file-read-data file-write* (subpath ${sbStr(H)}))`,
+    `(allow ${READ} file-write* ${PRIVACY_RW.map((p) => `(subpath ${at(p)})`).join(' ')} ${toolDirs().map((p) => `(subpath ${sbStr(p)})`).join(' ')})`,
+    `(allow ${READ} ${PRIVACY_RO.map((p) => `(subpath ${at(p)})`).join(' ')})`,
+    // 跨项目的记录只能写、不能读
+    `(deny file-read-data ${PRIVACY_HIDE.map((p) => `(subpath ${at(p)})`).join(' ')} (subpath ${sbStr(projects)}) (subpath ${at('.codex/sessions')}))`,
+    ws.roots.length && `(allow ${READ} ${ws.roots.map((r) => `(regex ${sbStr('^' + sbRegexEsc(path.join(projects, claudeProject(r))) + '(-[^/]*)?(/|$)')})`).join(' ')})`,
+    roots && `(allow ${READ} file-write* ${roots})`, // 工作区最后放开：有的 worktree 在 ~/.codex/worktrees 这类收回的目录里
+    // 本会话自己的记录（codex 要读回自己正在写的 rollout）
+    extraRead.length && `(allow ${READ} ${extraRead.map((p) => `(subpath ${sbStr(p)})`).join(' ')})`,
+  ].filter(Boolean).join('\n')
+}
+
+// 看起来像密钥的环境变量不传给 agent（shell 配置文件里 export 的各种 token）
+const SECRET_ENV = /(TOKEN|SECRET|PASSW(OR)?D|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH|(^|_)PAT($|_)|(^|_)KEY$)/i
+const AGENT_ENV = /^(ANTHROPIC_|CLAUDE_CODE_|OPENAI_API_KEY$|CODEX_|PI_|SSH_AUTH_SOCK$)/ // agent 自己登录要用的留着
+function privacyEnv(env) {
+  const keep = new Set(cfg().privacyEnv || [])
+  const out = {}
+  for (const [k, v] of Object.entries(env)) if (keep.has(k) || !SECRET_ENV.test(k) || AGENT_ENV.test(k)) out[k] = v
+  return out
+}
+
+// 包一层沙箱再启动 agent；工作模式关着就原样启动
+function spawnAgent(bin, args, opts = {}, extraRead = []) {
+  const env = opts.env || process.env
+  if (!privacyOn()) return spawn(bin, args, opts)
+  const ws = workspace(fs.realpathSync(process.cwd()))
+  const profile = privacyProfile(ws, extraRead)
+  log('privacy', bin, ws.org || '-', ws.roots.join(' '))
+  try {
+    console.error(ws.roots.length
+      ? `ccs: 工作模式——会话只能访问${ws.org ? ' ' + ws.org + ' 的' : ''} ${ws.roots.length} 个仓库 / 目录（ccs privacy 查看，CCS_PRIVACY=0 关闭）`
+      : 'ccs: 工作模式——在 home 目录启动，会话看不到任何项目文件；请到项目目录里启动（CCS_PRIVACY=0 关闭工作模式）')
+  } catch {}
+  const child = spawn('/usr/bin/sandbox-exec', ['-p', profile, bin, ...args], { ...opts, env: { ...privacyEnv(env), CCS_PRIVACY: JSON.stringify(privacyInfo(ws)) } })
+  child.privacy = privacyInfo(ws)
+  return child
+}
+const privacyInfo = (ws) => ({ org: ws.org, roots: ws.roots.length })
+// 沙箱里的进程（mcp-claude、Pi 扩展）从环境变量知道自己在工作模式里
+const privacyFromEnv = () => { try { return JSON.parse(process.env.CCS_PRIVACY || 'null') } catch { return null } }
+
+// ccs privacy：看看当前目录的工作区和沙箱规则
+function cmdPrivacy(args) {
+  const cwd = fs.realpathSync(process.cwd())
+  if (!privacyOn()) console.log(process.platform !== 'darwin' ? '工作模式目前只支持 macOS' : '工作模式已关闭（CCS_PRIVACY=0 或 config.json 里 privacy: false）')
+  const ws = workspace(cwd)
+  console.log(`组织：${ws.org || '（不在带 origin 的仓库里）'}\n工作区（${ws.roots.length} 个目录，可读写）：`)
+  for (const r of ws.roots) console.log('  ' + r.replace(HOME, '~'))
+  if (!ws.roots.length) console.log('  （没有：在 home 目录里启动的会话只能用工具，看不到任何项目文件）')
+  const hidden = Object.keys(process.env).filter((k) => !(k in privacyEnv(process.env)))
+  console.log(`\n不传给 agent 的环境变量：${hidden.join(' ') || '无'}`)
+  console.log(`\n工具目录（skill / MCP / 命令行工具自己的，可读写）：\n${toolDirs().map((d) => '  ' + d.replace(HOME, '~')).join('\n') || '  无'}`)
+  if (args.includes('--profile')) console.log('\n' + privacyProfile(ws))
 }
 // 把一行文字敲进本会话所在的 tmux 面板（Enter 分开发，部分 TUI 会把一次性写入当成粘贴）
 function typeIntoPane(text) {
@@ -499,20 +727,22 @@ function cmdClaude(args) {
   ensureClaudeMcp()
   const extra = cfg().claudeArgs || []
   // channels 参数会吃掉后面的多个值，放最后，免得把提示词当成 channel 名
-  const child = spawn('claude', [...extra, ...claudeYolo([...extra, ...args]), ...args, '--dangerously-load-development-channels', 'server:ccs'], { stdio: 'inherit', env: { ...process.env, CCS_SHARE: '1', CCS_PERM: claudeYolo([...extra, ...args]).length || args.includes('--dangerously-skip-permissions') ? 'full' : 'default' } })
+  const own = privacyOn() ? ['--settings', '{"sandbox":{"enabled":false}}'] : [] // 外面已有系统沙箱，Claude 自己的沙箱套不进去
+  const child = spawnAgent('claude', [...own, ...extra, ...claudeYolo([...extra, ...args]), ...args, '--dangerously-load-development-channels', 'server:ccs'], { stdio: 'inherit', env: { ...process.env, CCS_SHARE: '1', CCS_PERM: claudeYolo([...extra, ...args]).length || args.includes('--dangerously-skip-permissions') ? 'full' : 'default' } })
   process.on('SIGINT', () => {})
-  child.on('exit', (code) => process.exit(code ?? 0))
+  child.on('exit', (code) => { if (code !== null) forgetSession(); process.exit(code ?? 0) }) // 被信号杀掉的留着登记，重启后能恢复
 }
 
 async function cmdPi(args) {
   const flags = args.slice(0, args.includes('--') ? args.indexOf('--') : args.length)
   const info = flags.some((arg) => ['-h', '--help', '-v', '--version'].includes(arg))
   const extension = fileURLToPath(new URL('./pi-share.ts', import.meta.url))
+  if (!info && wrapInTmux('pi', args)) return
   if (!info) {
     if (!cfg().token) throw new Error('还没登录：先在网页「接入本机」里拿 token，执行 ccs login <token>')
     if (!fs.existsSync(extension)) throw new Error('缺少 Pi 扩展，请按网页「接入本机」的指引重新安装 ccs')
   }
-  const child = spawn('pi', info ? args : ['--extension', extension, ...args], {
+  const child = (info ? spawn : spawnAgent)('pi', info ? args : ['--extension', extension, ...args], {
     stdio: 'inherit', env: { ...process.env, CCS_PI_SHARE: info ? '0' : '1' },
   })
   const handlers = { SIGINT: () => {}, SIGTERM: () => child.kill('SIGTERM'), SIGHUP: () => child.kill('SIGHUP') }
@@ -702,10 +932,10 @@ async function cmdMcpClaude() {
   // 只认这个 Claude 进程启动以后的命令输出：resume 进来的旧记录里，/effort 之类只对当时那个进程生效
   const startedAt = Number(readJSON(sessFile, {}).startedAt) || Date.now() - process.uptime() * 1000
 
-  let sid = null, tail = null, titled = false, busy = null, cmdTs = 0
+  let sid = null, sidCwd = null, tail = null, titled = false, busy = null, cmdTs = 0
   // 读记录文件的新内容：推到网页，顺带更新 confirmed（回复用的模型、命令输出）。worker 等结果时也会调
   function pump() {
-    if (sid && !tail) { const f = findClaudeTranscript(sid); if (f) tail = new Tail(f) }
+    if (sid && !tail) { const f = findClaudeTranscript(sid, sidCwd); if (f) tail = new Tail(f) }
     const raw = tail ? tail.read() : []
     if (!raw.length) return
     for (const e of raw) {
@@ -730,15 +960,17 @@ async function cmdMcpClaude() {
       busy = b; link.status(b)
     }
     if (s?.sessionId && s.sessionId !== sid) {
-      const f = findClaudeTranscript(s.sessionId)
+      const f = findClaudeTranscript(s.sessionId, s.cwd)
       if (f || !sid) {
-        sid = s.sessionId; tail = f ? new Tail(f) : null; titled = false
+        sid = s.sessionId; sidCwd = s.cwd; tail = f ? new Tail(f) : null; titled = false
         link.setSession({ id: sid, tool: 'claude', cwd: s.cwd, host, title: null, spawnId: process.env.CCS_SPAWN_ID || undefined, commands: localCommands('claude', s.cwd), typeable: !!pane,
-          models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS, current: current(), perm: process.env.CCS_PERM || 'default' })
+          models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS, current: current(), perm: process.env.CCS_PERM || 'default', privacy: privacyFromEnv() })
         log('mcp-claude: session', sid, f)
+        rememberSession('claude', sid, s.cwd) // /clear 换了新会话就跟着换
       }
     }
     pump()
+    touchSession()
     await sleep(800)
   }
 }
@@ -766,9 +998,14 @@ async function cmdCodex(args) {
   if (wrapInTmux('codex', args)) return
   const start = Date.now()
   const cwd = fs.realpathSync(process.cwd())
-  const child = spawn('codex', [...codexYolo(args), ...args], { stdio: 'inherit' })
+  const ri0 = args.indexOf('resume'), resumeId = ri0 >= 0 && args[ri0 + 1] && !args[ri0 + 1].startsWith('-') ? args[ri0 + 1] : null
+  // 工作模式下外面已经套了系统沙箱，codex 自己的沙箱套不进去（sandbox 不能嵌套），换成不再沙箱、审批照旧
+  const yo = codexYolo(args)
+  const own = privacyOn() && !yo.length && !args.includes('--dangerously-bypass-approvals-and-sandbox') ? ['--sandbox', 'danger-full-access'] : []
+  const cargs = own.length ? args.filter((a, i) => !/^(-s|--sandbox)(=|$)/.test(a) && !/^(-s|--sandbox)$/.test(args[i - 1] || '')) : args
+  const child = spawnAgent('codex', [...yo, ...own, ...cargs], { stdio: 'inherit' }, codexReadable(resumeId))
   process.on('SIGINT', () => {})
-  child.on('exit', (code) => { link.close(); process.exit(code ?? 0) })
+  child.on('exit', (code) => { link.close(); if (code !== null) forgetSession(); process.exit(code ?? 0) })
 
   const queued = new Map() // 我们 queue 进去的文本，回显时跳过
   const skipUser = (t) => { const n = queued.get(t); if (!n) return false; n > 1 ? queued.set(t, n - 1) : queued.delete(t); return true }
@@ -801,6 +1038,7 @@ async function cmdCodex(args) {
     if (!tid) await sleep(1000)
   }
   log('codex thread', tid)
+  rememberSession('codex', tid, cwd)
   link.onControl = (m) => {
     if (!m.model && !m.effort) return link.note('这个会话不支持 ultracode')
     if (!process.env.TMUX_PANE) return link.note('这个会话的终端没运行在 tmux 里，网页切换不了模型；请在终端里用 /model')
@@ -812,7 +1050,7 @@ async function cmdCodex(args) {
     link.note(`已切换到 ${model}${effort ? ' · ' + (EFFORT_ZH[effort] || effort) : ''}（只对这个会话生效）`)
   }
   link.start().setSession({ id: tid, tool: 'codex', cwd, host: os.hostname(), title: null, spawnId: process.env.CCS_SPAWN_ID || undefined, commands: localCommands('codex', cwd), typeable: !!process.env.TMUX_PANE,
-    models: await codexModels(), current: null, perm: codexYolo(args).length || args.includes('--dangerously-bypass-approvals-and-sandbox') ? 'full' : 'default' })
+    models: await codexModels(), current: null, perm: codexYolo(args).length || args.includes('--dangerously-bypass-approvals-and-sandbox') ? 'full' : 'default', privacy: child.privacy || null })
 
   let file = null, tail = null, titled = false
   while (true) {
@@ -826,6 +1064,7 @@ async function cmdCodex(args) {
       if (!titled) { const u = evts.find((e) => e.role === 'user'); if (u) { link.title(clip(u.text.split('\n')[0], 80)); titled = true } }
       link.push(evts)
     }
+    touchSession()
     await sleep(800)
   }
 }
@@ -1098,16 +1337,18 @@ function machineId() {
   return id
 }
 
-// 在后台 tmux 里启动一个 ccs 会话，并自动应答启动时的确认框
+// 网页上新建会话：在后台 tmux 里启动
 function spawnSession({ spawnId, tool, cwd, prompt }, dirs) {
   if (!['claude', 'codex'].includes(tool)) throw new Error('不支持的工具')
   if (!cwd || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error('目录不存在：' + cwd)
   if (!hasTmux()) throw new Error('这台机器没装 tmux，无法在后台创建会话')
   const sock = `ccs-w${spawnId.slice(0, 10)}`
-  const args = prompt?.trim() ? [prompt.trim()] : []
-  execFileSync('tmux', ['-L', sock, '-f', tmuxConf(), 'new-session', '-d', '-s', 'ccs', '-x', '200', '-y', '50', '-c', cwd,
-    'env', `CCS_SPAWN_ID=${spawnId}`, process.execPath, fileURLToPathSafe(), tool, ...args], { stdio: 'ignore', env: process.env })
-  const known = dirs.includes(cwd)
+  return startBackground(sock, { tool, cwd, args: [tool, ...(prompt?.trim() ? [prompt.trim()] : [])], env: { CCS_SPAWN_ID: spawnId }, known: dirs.includes(cwd) })
+}
+
+// 在后台 tmux 里启动一个 ccs 会话，并自动应答启动时的确认框
+function startBackground(sock, { tool, cwd, args, env, known }) {
+  tmuxNew(sock, { cwd, args, env })
   const deadline = Date.now() + 90000
   const answered = new Set()
   const tick = () => {
@@ -1126,10 +1367,25 @@ function spawnSession({ spawnId, tool, cwd, prompt }, dirs) {
   return sock
 }
 
+// 机器重启后，把重启前还开着的会话在后台 resume 回来（网页上接着是原来那个会话）
+function recoverSessions() {
+  if (!hasTmux()) return
+  for (const s of sweepSessions()) {
+    if (!s.cwd || !fs.existsSync(s.cwd) || !which(s.tool)) { forgetSession(s.sock); continue }
+    forgetSession(s.sock) // 恢复出来的会话会用新的 tmux 重新登记
+    try {
+      const sock = startBackground(`ccs-r${process.pid}-${s.id.slice(0, 8)}`, { tool: s.tool, cwd: s.cwd, args: resumeArgs(s), known: true })
+      log('recovered', s.tool, s.id, s.cwd, sock)
+    } catch (e) { log('recover failed', s.tool, s.id, e.message) }
+  }
+}
+
 async function cmdHost(args) {
   if (args[0] === 'install') return installHostService()
   const c = cfg()
   if (!c.token) return console.log('还没登录：先 ccs login <token>')
+  recoverSessions()
+  setInterval(sweepSessions, 10 * 60 * 1000).unref()
   const info = () => ({ id: machineId(), name: os.hostname().replace(/\.local$/, ''), tools: ['claude', 'codex'].filter(which), dirs: recentDirs(), version: VERSION, tmux: hasTmux() })
   let attempt = 0
   const connect = () => {
@@ -1181,16 +1437,28 @@ function installHostService() {
   console.log('已设为开机自启：这台机器会一直出现在网页「新建会话」的机器列表里。卸载：launchctl bootout gui/' + uid + '/' + label)
 }
 
-// 接管后台会话：列出本机 ccs 的 tmux 会话并 attach
+// 接管后台会话：列出本机 ccs 的 tmux 会话并 attach；机器重启前没结束的会话也列出来，选中就 resume
 function cmdAttach(args) {
   const dir = `/tmp/tmux-${process.getuid()}`
-  const socks = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.startsWith('ccs-')).filter((n) => { try { execFileSync('tmux', ['-L', n, 'has-session'], { stdio: 'ignore' }); return true } catch { return false } })
-  if (!socks.length) return console.log('本机没有运行中的 ccs 会话')
+  const socks = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.startsWith('ccs-')).filter(tmuxAlive)
+  const lost = sweepSessions()
+  if (!socks.length && !lost.length) return console.log('本机没有运行中的 ccs 会话')
   if (!args[0]) {
     socks.forEach((n, i) => { let cwd = ''; try { cwd = execFileSync('tmux', ['-L', n, 'display', '-p', '-t', 'ccs', '#{pane_current_path}']).toString().trim() } catch {} ; console.log(`${i + 1}. ${n}  ${cwd}`) })
+    if (lost.length) console.log('\n机器重启前没结束的会话（选中会 resume）：')
+    lost.forEach((s, i) => console.log(`${socks.length + i + 1}. ${s.tool} ${s.id.slice(0, 8)}  ${s.cwd}`))
     return console.log('\n接管：ccs attach <序号>（在里面按 Ctrl-b d 可以退出而不结束会话）')
   }
-  const n = socks[Number(args[0]) - 1] || args[0]
+  const i = Number(args[0]) - 1
+  const s = lost[i - socks.length]
+  if (s) {
+    if (!s.cwd || !fs.existsSync(s.cwd)) return console.log('目录已经不在了：' + s.cwd)
+    forgetSession(s.sock)
+    process.chdir(s.cwd)
+    const [tool, ...rest] = resumeArgs(s)
+    return tool === 'codex' ? cmdCodex(rest) : cmdClaude(rest)
+  }
+  const n = socks[i] || args[0]
   spawn('tmux', ['-L', n, 'attach', '-t', 'ccs'], { stdio: 'inherit' }).on('exit', (code) => process.exit(code ?? 0))
 }
 
@@ -1374,7 +1642,7 @@ async function cmdStatus() {
 }
 
 // The Pi extension imports only the transport; do not run the CLI on import.
-export { Link, toolSummary }
+export { Link, toolSummary, privacyFromEnv, gitOrg, privacyEnv, workspace, privacyProfile }
 
 function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href } catch { return false }
@@ -1382,7 +1650,7 @@ function isMain() {
 
 if (isMain()) {
   const [cmd, ...rest] = process.argv.slice(2)
-  const cmds = { claude: cmdClaude, codex: cmdCodex, pi: cmdPi, 'mcp-claude': cmdMcpClaude, ls: cmdLs, import: cmdImport, app: cmdApp, 'app-live': cmdAppLive, follow: cmdFollow, login: cmdLogin, status: cmdStatus, update: cmdUpdate, host: cmdHost, attach: cmdAttach }
+  const cmds = { privacy: cmdPrivacy, claude: cmdClaude, codex: cmdCodex, pi: cmdPi, 'mcp-claude': cmdMcpClaude, ls: cmdLs, import: cmdImport, app: cmdApp, 'app-live': cmdAppLive, follow: cmdFollow, login: cmdLogin, status: cmdStatus, update: cmdUpdate, host: cmdHost, attach: cmdAttach }
   if (Object.hasOwn(cmds, cmd)) Promise.resolve(cmds[cmd](rest)).catch((e) => { console.error(e.message); log('fatal', e.stack); process.exit(1) })
   else {
     const lines = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1)

@@ -399,6 +399,8 @@ function onAgent(ws, email, token) {
           commands: Array.isArray(s.commands) ? s.commands.slice(0, 300) : undefined, typeable: !!s.typeable,
           models: Array.isArray(s.models) ? (s.tool === 'pi' ? s.models : s.models.slice(0, 50)) : undefined,
           efforts: Array.isArray(s.efforts) ? s.efforts : undefined, current: s.current || null, perm: s.perm || null,
+          // 工作模式：会话跑在本机系统沙箱里，只看得到工作区
+          privacy: s.privacy && typeof s.privacy === 'object' ? { org: s.privacy.org ? String(s.privacy.org).slice(0, 120) : null, roots: Number(s.privacy.roots) || 0 } : null,
         })
         else cmds.delete(sid)
       }

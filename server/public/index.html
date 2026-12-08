@@ -294,7 +294,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 .toolbar .grow { flex: 1; }
 .perm { font-size: 14px; color: #c2410c; padding: 0 8px; white-space: nowrap; }
 .send { background: #2563eb !important; color: #fff !important; }
-@media (prefers-color-scheme: dark) { .perm { color: #fb923c; } .send { background: #3b82f6 !important; } }
+.privacy { font-size: 13px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; cursor: help; }
+.privacy.on { color: #15803d; background: #dcfce7; }
+.privacy.off { color: #b45309; background: #fef3c7; }
+@media (prefers-color-scheme: dark) { .perm { color: #fb923c; } .send { background: #3b82f6 !important; } .privacy.on { color: #86efac; background: #14532d; } .privacy.off { color: #fcd34d; background: #78350f; } }
 .composer { position: relative; }
 .slash { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); background: var(--bg); border-radius: 16px; box-shadow: var(--shadow); padding: 6px; max-height: 320px; overflow-y: auto; z-index: 10; }
 .slash .it { display: flex; gap: 10px; align-items: baseline; padding: 7px 12px; border-radius: 10px; cursor: pointer; }
@@ -516,6 +519,7 @@ dialog a { color: inherit; }
         </button>
         <input type="file" id="fileInput" multiple hidden>
         <span class="perm" id="perm" style="display:none">完全访问</span>
+        <span class="privacy" id="privacy" style="display:none"></span>
         <span class="grow"></span>
         <button class="mchip" id="mchip" style="display:none"></button>
         <button class="send" id="send" aria-label="发送">
@@ -1062,6 +1066,20 @@ function settle(sid) { // 等待到期：对账并重画
   if (sid === current) { renderModelChip(); if (failed) toast(REVERTED) }
 }
 
+// 工作模式标记：会话在本机沙箱里只看得到工作区；没开的提醒同事它能访问整台电脑
+function renderPrivacy(s) {
+  const el = $('#privacy')
+  const live = s && s.online && (s.perm || s.models || s.commands)
+  el.style.display = live ? '' : 'none'
+  if (!live) return
+  const p = s.privacy
+  el.className = 'privacy ' + (p ? 'on' : 'off')
+  el.textContent = p ? '仅工作区' : '未隔离'
+  el.title = p
+    ? `这个会话跑在主人电脑的系统沙箱里，只能访问${p.org ? ' ' + p.org + ' 组织' : '当前项目'}在本机的 ${p.roots} 个仓库 / 目录和开发工具；个人文件、其他项目、其他会话的记录和密钥类环境变量都读不到`
+    : '这个会话没有开工作模式，能访问主人电脑上的所有文件。主人更新 ccs 后重新打开会话即可开启'
+}
+
 // 渲染都按 display(s)；内容没变就不碰 DOM（busy/idle 每次都会推会话更新），闪电脉冲、闪光动画不会重新开始
 function renderModelChip() {
   const s = sessions.get(current), chip = $('#mchip')
@@ -1070,6 +1088,7 @@ function renderModelChip() {
   chip.style.display = visible ? '' : 'none'
   chip.disabled = !ok
   $('#perm').style.display = s && s.online && s.perm === 'full' ? '' : 'none'
+  renderPrivacy(s)
   if (!visible) return closeModelPop()
   const d = ok ? display(s) : s.current
   const label = findModel(s, d.model)?.label || d.model || '模型'
