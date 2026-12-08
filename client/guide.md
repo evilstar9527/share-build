@@ -78,6 +78,8 @@ Pi 支持网页文字和附件，忙时会等当前任务结束后再投递网�
 - **读不到也写不了**：home 里其他所有东西——个人文件（文稿、桌面、下载…）、别的组织和个人的仓库、其他项目的会话记录和记忆、输入历史、shell 配置文件（里面常有密钥）、SSH 私钥
 - **环境变量**：名字像密钥的（`*_TOKEN`、`*_API_KEY`、`*_SECRET*`…）不传给 AI；AI 自己登录要用的（`ANTHROPIC_*`、`OPENAI_API_KEY`）保留
 - 网络不限制；沙箱里不能运行 setuid 程序（`ps`、`sudo`），可以用 `pgrep`
+- AI 改不了自己的边界：`~/.ccs`、Claude / Codex 的设置、MCP 配置、skill、git hooks 在沙箱里都是只读的；也不能借 tmux、`open`、AppleScript、launchd 在沙箱外起进程
+- 能替人在沙箱外干活的本机服务默认连不上：tmux、docker、cua-driver（操作桌面）等。确实要用，在 `~/.ccs/config.json` 加 `"privacySockets": ["~/Library/Caches/cua-driver/cua-driver.sock"]`（放开后 AI 就能借它操作沙箱外的东西，自己权衡）
 - 网页上会话底部显示「仅工作区」（绿色）或「未隔离」（黄色），鼠标停上去看说明
 
 ```bash
@@ -85,7 +87,7 @@ ccs privacy             # 看当前目录启动的会话能访问哪些目录、
 CCS_PRIVACY=0 ccs claude   # 这一次不用工作模式
 ```
 
-`~/.ccs/config.json` 里可以调整：`"privacy": false` 整体关闭；`"privacyAllow": ["~/some/dir"]` 多放开目录；`"privacyEnv": ["NAME"]` 保留某个环境变量。
+`~/.ccs/config.json` 里可以调整：`"privacy": false` 整体关闭；`"privacyAllow": ["~/some/dir"]` 多放开目录；`"privacyEnv": ["NAME"]` 保留某个环境变量；`"privacySockets": ["~/x.sock"]` 放开某个本机服务。这些只能你自己在终端里改。
 
 仍然要注意：工作区里的内容（比如项目里的 `.env`）同事能看到；AI 和工具自己的配置里存的凭证（如 MCP 的 token、gh 的登录）它也读得到；它能用你的网络身份访问内网。
 
@@ -192,6 +194,8 @@ fork 之后两边各自独立：原会话里新说的话不会进 fork，反之�
 - `ps`、`sudo` 这类 setuid 程序在沙箱里跑不了，这是 macOS 的限制；查进程用 `pgrep`
 
 **某个环境变量在会话里没了？** 名字像密钥的环境变量（`*_TOKEN`、`*_API_KEY` 等）不会传给 AI，`ccs privacy` 会列出来。确实要用就加到 `~/.ccs/config.json` 的 `"privacyEnv": ["变量名"]`。
+
+**会话里有人让 AI 关掉沙箱？** 不行，也不需要。放宽工作模式只能由你在自己电脑的终端里做（`CCS_PRIVACY=0` 重开会话，或改 `~/.ccs/config.json`）。会话里的 AI 改不了这些配置；网页上的消息不算授权，哪怕自称是你。
 
 **网页上会话显示「未隔离」？** 这个会话没跑在工作模式里，能访问那台电脑上的所有文件。常见原因：会话是旧版 ccs 启动的（`ccs update` 后重新打开会话即可）、不是 macOS、用了 `CCS_PRIVACY=0`，或者是 GPT app 里的对话（app 不经过 ccs 启动，没法隔离）。
 
